@@ -1,31 +1,100 @@
-# Sideband
+# YTAmp
 
-Sideband is a compact Apple Silicon player for YouTube Music. The Tauri app uses macOS WebKit for the full YouTube Music experience and mirrors its playback controls into a resizable player and an optional queue window.
+A desktop Winamp 2 for YouTube Music, built with [Tauri 2](https://tauri.app).
 
-## Use
+The player is the real classic Winamp skin engine, as reimplemented by
+[Webamp](https://github.com/captbaritone/webamp) (MIT). That means pixel-accurate
+main, equalizer and playlist windows, window docking and snapping, shade mode,
+double size, the marquee, the visualizer, and Winamp hotkeys. Behind it, YouTube
+Music does the streaming. It runs in its own **Media Library** window, where you
+sign in, search and pick music.
 
-Open `dist/Sideband.app` on macOS 14 or later. Click **YouTube Music** to browse or search. Use its **Sign in** link to open Google's account page. Once a track starts, close the library window to return to the compact controls while playback continues.
+## How it works
 
-Click **Queue** to see Up next. Drag the queue near either edge of the compact player to dock it, or use the Dock/Undock button. Sideband saves its window sizes and positions, queue layout, and appearance. The Google and YouTube session is stored by WebKit. The **Playback** menu and the Sideband Dock menu provide transport actions. macOS media routing uses YouTube Music's WebKit media session.
+```
+┌────────────────────────── overlay window (transparent) ──────────────────────────┐
+│  Webamp  ── custom media class (src/ytmMedia.ts) ──▶ ytm_command ──┐               │
+│     ▲                                                              │               │
+│     └── sync (src/sync.ts) ◀── ytm-state / ytm-vis events ◀──┐     │               │
+└──────────────────────────────────────────────────────────────┼─────┼───────────────┘
+                                                               │     ▼
+┌──────────────── library window: music.youtube.com ───────────┴───────────────────┐
+│  injected adapter (src-tauri/src/ytm-bridge.js): reads the player bar and queue, │
+│  clicks YouTube Music's own controls, reports state back through Tauri IPC       │
+└──────────────────────────────────────────────────────────────────────────────────┘
+```
 
-## Winamp skins
+- **Overlay.** A borderless, transparent window covers the screen's work area.
+  Webamp draws its windows inside it, so you can drag and dock them anywhere,
+  like the original. The Rust side polls the cursor and makes everything outside
+  the Winamp windows click-through (`hit_test_loop` in `src-tauri/src/lib.rs`).
+- **Playlist = YouTube Music queue.** The playlist mirrors "Up next". Double-click
+  an entry to jump to it. Next, Previous, Play, Pause, Stop, seeking, volume,
+  Shuffle and Repeat all drive YouTube Music. Removing or reordering entries in
+  the Winamp playlist is ignored, because the queue is the source of truth.
+- **Eject, Play with an empty playlist, and the playlist's ADD/LIST buttons** open
+  the Media Library. Dropping a YouTube or YouTube Music link onto Winamp opens it there.
+- **Only `ytm_state` and `ytm_vis` are exposed to music.youtube.com**
+  (`src-tauri/capabilities/ytm-bridge.json`). Commands go the other way through
+  `eval` of a JSON payload.
 
-Open **Skins** in the compact player for previews of the 12 bundled skins. The macOS **Skins** menu also lists them under **Winamp Defaults** and **Community Classics**. Choose a skin to apply it immediately and remember it for next launch. The collection includes the original Winamp 2.91 base, a reconstruction of the earlier Winamp 2 base, and Classic ports of the Winamp 3, Winamp 5 Modern, and Bento defaults. [Skin credits and sources](frontend/skins/credits.md).
+## Skins
 
-Choose **Skins → Import Winamp Skin…** and select a Winamp Classic `.wsz` or its ZIP equivalent. Sideband renders the original 275 × 116 face, common bitmap controls and fonts, and the playlist colors and header when present. Enlarge the window for a 2× integer scale. **Skins → Use Sideband Skin** restores the built-in player, which has amber, mint, and ice palettes.
+Right-click any Winamp window and choose **Skins** (Webamp's own menu), or use
+the **Skins** menu in the macOS menu bar. Bundled skins:
 
-Classic skin support covers the compact player art and available playback controls. Winamp Modern `.wal` themes, shaped OS windows, custom cursors, visualizers, and equalizer panels are outside this release. The Winamp library control opens the full YouTube Music view.
+| Group | Skins |
+| --- | --- |
+| Winamp defaults | Winamp 2.91 base (built in), Winamp 2.x Early Classic, Winamp3 Default, Winamp 5 Modern, Winamp 5.5 Bento (Classic ports of the 3/5 defaults) |
+| Classics | Mac OS X Aqua, Zelda Amp, Nucleo AlienMind, Pioneer Wood, Blue Hi-Fi, Expensive Hi-Fi, KGP NeoClassic |
+
+Sources and authors are in [public/skins/CREDITS.md](public/skins/CREDITS.md).
+
+To add more skins:
+- Drop any classic `.wsz` (or `.zip`) skin onto a Winamp window, or
+- Put the files in the Skins folder (**Skins → Open Skins Folder**), then choose
+  **Skins → Rescan Skins Folder**.
+
+Thousands of classic skins are on the [Winamp Skin Museum](https://skins.webamp.org).
+Your last skin, window layout, volume and EQ are restored at launch.
+
+Winamp 3/5 "Modern" (`.wal`) skins are a different XML/MAKI format that Webamp
+does not render, so the Winamp 3, 5 and Bento looks are included as their
+community Classic ports.
+
+## Platform notes
+
+- **macOS.** WebKit cannot route YouTube Music's MediaSource audio through Web
+  Audio (the stream goes silent), so the equalizer and balance do not change the
+  sound. The visualizer animates from a synthesized signal while a track plays.
+- **Windows (WebView2).** The adapter routes audio through a Web Audio graph, so the
+  EQ, preamp and balance shape the sound and the visualizer shows the real waveform.
+  This path has not been tested yet.
+- The overlay covers the primary display only.
+
+## Develop
+
+Requirements: Rust, Node.js 20+, and on macOS the Xcode Command Line Tools.
+
+```sh
+npm install
+npm run tauri dev
+```
+
+`YTAMP_START_URL=https://music.youtube.com/watch?v=… npm run tauri dev` opens the
+library on a specific page (debug builds only). Overlay errors are printed to the
+terminal in dev.
 
 ## Build
 
-Use Xcode Command Line Tools, Rust and Cargo, and Node.js with npm on an Apple Silicon Mac:
-
 ```sh
-npx --yes @tauri-apps/cli@2.12.4 build --bundles app -- --locked
+npm run tauri build
 ```
 
-The bundle is created at `src-tauri/target/release/bundle/macos/Sideband.app`. The local build is ad hoc signed.
+Output: `src-tauri/target/release/bundle/macos/YTAmp.app` and a `.dmg` (ad-hoc signed).
 
-The playback adapter lives in `src-tauri/src/youtube-music.js`. It reads the YouTube Music page and invokes controls on that page, so YouTube Music governs playback, ads, and account access. Changes to the site's player can require adapter updates. The Google Account window uses the system WebKit identity. The library window identifies itself as Safari-compatible WebKit and includes the Sideband app identifier.
+## Notes
 
-Classic sheet layout reference: [Webamp's sprite map](https://github.com/captbaritone/webamp/blob/master/packages/webamp/js/skinSprites.ts).
+YTAmp is an unofficial fan project. It is not affiliated with Winamp, Nullsoft,
+Llama Group, Google or YouTube. The adapter works by reading YouTube Music's page,
+so changes to that site may need adapter updates (`src-tauri/src/ytm-bridge.js`).

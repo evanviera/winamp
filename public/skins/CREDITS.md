@@ -1,10 +1,10 @@
 # Bundled Winamp skins
 
-The `.wsz` files are the archived skin files, including their original credits and readmes. The PNGs preview the player face using the bitmap sheets in those archives.
+The `.wsz` files are the archived skin files, including their original credits and readmes.
 
 | Skin | Provenance |
 | --- | --- |
-| Winamp 2.91 Classic | Nullsoft base skin, archived by [Webamp](https://github.com/captbaritone/webamp/blob/master/packages/webamp/assets/skins/base-2.91.wsz). |
+| Winamp 2.91 Classic (`<Base Skin>`) | Nullsoft base skin, built into the [Webamp](https://github.com/captbaritone/webamp) package (MIT). |
 | Winamp 2 Early Classic | Reconstruction of the pre-2.90 Classic base from Nullsoft's Classic bitmaps, posted on the [WACUP forum](https://getwacup.com/community/index.php?topic=2810.0). |
 | Winamp 3 Default | Classic port by PeterPan and John Slegers, refined by Wildrose-Wally. [Internet Archive](https://archive.org/details/winampskin_Winamp3_Classified). |
 | Winamp 5 Modern | Original design by Sven Kistner, Classic port by Zarko Jovic and GuidoD, edited by Wildrose-Wally. [Internet Archive](https://archive.org/details/winampskin_Winamp5_Classified_v5.5). |

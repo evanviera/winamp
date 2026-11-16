@@ -1,10 +1,23 @@
+const COMMANDS: &[&str] = &[
+    "ytm_state",
+    "ytm_vis",
+    "ytm_command",
+    "toggle_library",
+    "set_hit_regions",
+    "set_pointer_captured",
+    "minimize_player",
+    "quit_app",
+    "user_skins",
+    "read_user_skin",
+    "open_skins_folder",
+    "set_always_on_top",
+    "debug_log",
+];
+
 fn main() {
-    let manifest = tauri_build::AppManifest::new().commands(&[
-        "snapshot",
-        "skin_art",
-        "skin_catalog",
-        "player_action",
-    ]);
-    tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
-        .expect("could not build the Tauri application");
+    tauri_build::try_build(
+        tauri_build::Attributes::new()
+            .app_manifest(tauri_build::AppManifest::new().commands(COMMANDS)),
+    )
+    .expect("failed to run tauri-build");
 }

@@ -1,0 +1,20 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "player",
+  "description": "The Winamp overlay window.",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "allow-ytm-command",
+    "allow-toggle-library",
+    "allow-set-hit-regions",
+    "allow-set-pointer-captured",
+    "allow-minimize-player",
+    "allow-quit-app",
+    "allow-user-skins",
+    "allow-read-user-skin",
+    "allow-open-skins-folder",
+    "allow-set-always-on-top",
+    "allow-debug-log"
+  ]
+}

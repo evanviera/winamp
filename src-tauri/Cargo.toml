@@ -1,26 +1,20 @@
 [package]
-name = "sideband"
+name = "ytamp"
 version = "0.1.0"
+description = "A Winamp 2 style desktop shell for YouTube Music"
 edition = "2021"
 
+[lib]
+name = "ytamp_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
 [build-dependencies]
-tauri-build = { version = "2.7.4", features = [] }
+tauri-build = { version = "2", features = [] }
 
 [dependencies]
+tauri = { version = "2.12", features = ["macos-private-api"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-base64 = "0.23"
-image = { version = "0.25.10", default-features = false, features = ["bmp", "png"] }
-zip = { version = "8", default-features = false, features = ["deflate"] }
-tauri-plugin-dialog = "2.8.1"
-tauri = { version = "2.12.5", features = ["custom-protocol"] }
-tauri-plugin-single-instance = "2.4.2"
-
-[target.'cfg(target_os = "macos")'.dependencies]
-objc2 = "0.6"
-muda = "0.20"
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSApplication", "NSMenu", "NSResponder"] }
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSNotification", "NSString"] }
 
 [profile.release]
 lto = "thin"

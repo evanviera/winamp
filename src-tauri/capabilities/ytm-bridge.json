@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "ytm-bridge",
+  "description": "Lets the injected adapter on music.youtube.com report playback state. Nothing else is exposed to the remote page.",
+  "windows": ["library"],
+  "remote": { "urls": ["https://music.youtube.com/*"] },
+  "permissions": ["allow-ytm-state", "allow-ytm-vis"]
+}

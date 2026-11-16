@@ -1,0 +1,214 @@
+import Webamp from "webamp";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { YtmMedia, sendCommand } from "./ytmMedia";
+import { YtmSync, guardMiddleware, type FullState, type TimeState } from "./sync";
+import { trackHitRegions } from "./overlay";
+import { loadSkinList, type SkinEntry } from "./skins";
+import {
+  clearSkinData,
+  loadLayout,
+  loadSkinData,
+  saveLayout,
+  saveSkinData,
+  snapshot,
+  toWindowLayout,
+} from "./persist";
+
+const showLibrary = () => invoke("toggle_library", { show: true }).catch(() => {});
+
+// Webamp opens a hidden <input type=file> for "Play file", Eject and the
+// playlist's Add buttons. Music comes from YouTube Music here, so open the
+// library instead. Skin (.wsz/.zip) and EQ (.eqf) pickers still work.
+const nativeClick = HTMLInputElement.prototype.click;
+HTMLInputElement.prototype.click = function (this: HTMLInputElement) {
+  if (this.type === "file" && !this.accept) {
+    showLibrary();
+    return;
+  }
+  return nativeClick.call(this);
+};
+
+const debugLog = (...parts: unknown[]) =>
+  invoke("debug_log", {
+    message: parts.map((p) => (typeof p === "string" ? p : JSON.stringify(p))).join(" "),
+  }).catch(() => {});
+
+if (import.meta.env.DEV) {
+  window.addEventListener("error", (e) => debugLog("error:", e.message, e.filename, e.lineno));
+  window.addEventListener("unhandledrejection", (e) => debugLog("rejection:", String(e.reason)));
+}
+
+async function boot() {
+  const saved = loadLayout();
+  let skins: SkinEntry[] = await loadSkinList();
+  let skinIndex: number | null = saved?.skinIndex ?? null;
+
+  // Remember which listed skin the user picks from Webamp's own Skins menu.
+  const nativeFetch = window.fetch.bind(window);
+  window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    const i = skins.findIndex((s) => s.url === url || new URL(s.url, location.href).href === url);
+    if (i >= 0) skinIndex = i;
+    return nativeFetch(input, init);
+  };
+
+  const skinMiddleware = () => (next: (a: any) => any) => (action: any) => {
+    if (action?.type === "SET_SKIN_DATA") saveSkinData(action.data);
+    if (action?.type === "LOAD_DEFAULT_SKIN") {
+      skinIndex = null;
+      clearSkinData();
+    }
+    return next(action);
+  };
+
+  const webamp = new Webamp({
+    __customMediaClass: YtmMedia as any,
+    __customMiddlewares: [guardMiddleware as any, skinMiddleware as any],
+    availableSkins: skins.map(({ url, name }) => ({ url, name })),
+    windowLayout: saved
+      ? toWindowLayout(saved)
+      : {
+          main: { position: { top: 0, left: 0 } },
+          equalizer: { position: { top: 116, left: 0 } },
+          playlist: { position: { top: 232, left: 0 }, size: { extraHeight: 4, extraWidth: 0 } },
+        },
+    enableDoubleSizeMode: saved?.doubled ?? window.screen.width >= 1800,
+    enableHotkeys: true,
+    zIndex: 10,
+    handleTrackDropEvent: (e) => {
+      const files: File[] = Array.from(e.dataTransfer.files);
+      // Let Webamp load dropped skins itself.
+      if (files.some((f) => /\.(wsz|zip)$/i.test(f.name))) return null;
+      const text = e.dataTransfer.getData("text/uri-list") || e.dataTransfer.getData("text/plain");
+      const url = text.split(/\s+/).find((t: string) => /^https?:\/\/(.+\.)?(youtube\.com|youtu\.be)\//.test(t));
+      if (url) sendCommand("navigate", url);
+      return [];
+    },
+    handleAddUrlEvent: () => {
+      showLibrary();
+      return null;
+    },
+    handleLoadListEvent: () => {
+      showLibrary();
+      return null;
+    },
+    handleSaveListEvent: () => null,
+  });
+
+  const store = (webamp as any).store;
+  const media = (webamp as any).media as YtmMedia;
+  const sync = new YtmSync(webamp, media);
+
+  // Restore the last skin before first paint.
+  const skinData = await loadSkinData();
+  if (skinData) store.dispatch({ type: "SET_SKIN_DATA", data: skinData });
+
+  // Restore settings. These go through Webamp, so they reach YouTube Music too.
+  if (saved) {
+    store.dispatch({ type: "SET_VOLUME", volume: saved.volume });
+    store.dispatch({ type: "SET_BALANCE", balance: saved.balance });
+    for (const [band, value] of Object.entries(saved.eq.sliders)) {
+      store.dispatch({ type: "SET_BAND_VALUE", band: band === "preamp" ? band : Number(band), value });
+    }
+    store.dispatch({ type: saved.eq.on ? "SET_EQ_ON" : "SET_EQ_OFF" });
+    if (saved.timeMode && saved.timeMode !== store.getState().media.timeMode) {
+      store.dispatch({ type: "TOGGLE_TIME_MODE" });
+    }
+    for (let i = 0; i < 4 && store.getState().display.visualizerStyle !== saved.visualizerStyle; i++) {
+      store.dispatch({ type: "TOGGLE_VISUALIZER_STYLE" });
+    }
+  }
+
+  webamp.onWillClose((cancel) => {
+    cancel();
+    invoke("quit_app");
+  });
+  webamp.onMinimize(() => invoke("minimize_player"));
+
+  await webamp.renderWhenReady(document.getElementById("app")!);
+
+  if (saved) {
+    // Put windows back exactly where they were instead of re-centering.
+    store.dispatch({ type: "UPDATE_WINDOW_POSITIONS", positions: saved.positions, absolute: true });
+  } else {
+    // First launch: classic stack in the top-left corner, library beside it.
+    const h = store.getState().display.doubled ? 232 : 116;
+    store.dispatch({
+      type: "UPDATE_WINDOW_POSITIONS",
+      positions: { main: { x: 40, y: 40 }, equalizer: { x: 40, y: 40 + h }, playlist: { x: 40, y: 40 + 2 * h } },
+      absolute: true,
+    });
+    showLibrary();
+  }
+
+  trackHitRegions();
+
+  // Persist layout/settings whenever they change.
+  let saveTimer = 0;
+  let lastSaved = "";
+  store.subscribe(() => {
+    clearTimeout(saveTimer);
+    saveTimer = window.setTimeout(() => {
+      const snap = snapshot(store.getState(), skinIndex);
+      const json = JSON.stringify(snap);
+      if (json !== lastSaved) {
+        lastSaved = json;
+        saveLayout(snap);
+      }
+    }, 400);
+  });
+
+  // --- YouTube Music → Webamp -------------------------------------------------
+  await listen<FullState | TimeState>("ytm-state", (e) => sync.apply(e.payload));
+  await listen<string>("ytm-vis", (e) => {
+    const bin = atob(e.payload);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    media.analyser.push(bytes);
+  });
+  sendCommand("refresh");
+
+  // --- Native menu ------------------------------------------------------------
+  const applySkin = (i: number) => {
+    if (!skins.length) return;
+    const n = ((i % skins.length) + skins.length) % skins.length;
+    skinIndex = n;
+    webamp.setSkinFromUrl(skins[n].url);
+  };
+
+  await listen<string>("menu", async (e) => {
+    const id = e.payload;
+    if (id.startsWith("pb:")) {
+      const action = id.slice(3);
+      if (action === "play") webamp.play();
+      else if (action === "pause") webamp.pause();
+      else if (action === "stop") webamp.stop();
+      else if (action === "next") webamp.nextTrack();
+      else if (action === "previous") webamp.previousTrack();
+    } else if (id === "skin:base") {
+      store.dispatch({ type: "LOAD_DEFAULT_SKIN" });
+    } else if (id.startsWith("skin:bundled:") || id.startsWith("skin:user:")) {
+      const key = id.slice("skin:".length);
+      const i = skins.findIndex((s) => s.key === key);
+      if (i >= 0) applySkin(i);
+    } else if (id === "skin:next") {
+      applySkin(skinIndex == null ? 0 : skinIndex + 1);
+    } else if (id === "skin:previous") {
+      applySkin(skinIndex == null ? skins.length - 1 : skinIndex - 1);
+    } else if (id === "skin:reload") {
+      const current = skinIndex != null ? skins[skinIndex]?.key : null;
+      skins = await loadSkinList();
+      skinIndex = current ? skins.findIndex((s) => s.key === current) : null;
+      if (skinIndex === -1) skinIndex = null;
+      store.dispatch({ type: "SET_AVAILABLE_SKINS", skins: skins.map(({ url, name }) => ({ url, name })) });
+    } else if (id === "win:double") {
+      // Same path as Webamp's Ctrl+D hotkey, which keeps docked windows together.
+      const ev = new KeyboardEvent("keydown", { key: "d", ctrlKey: true, bubbles: true });
+      Object.defineProperty(ev, "keyCode", { get: () => 68 });
+      document.dispatchEvent(ev);
+    }
+  });
+}
+
+boot().catch((e) => console.error("YTAmp failed to start", e));
