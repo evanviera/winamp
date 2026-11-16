@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sideband Queue</title>
+  <link rel="stylesheet" href="sideband.css">
+  <script type="module" src="queue.js"></script>
+</head>
+<body class="queue">
+  <header class="window-bar" data-tauri-drag-region>
+    <span class="wordmark" data-tauri-drag-region><i data-tauri-drag-region></i>SIDEBAND</span>
+  </header>
+  <main class="queue-panel">
+    <header class="queue-heading">
+      <h1>Queue <span id="count" hidden></span></h1>
+      <button class="utility" type="button" data-action="dock" aria-pressed="false">Dock queue</button>
+    </header>
+    <div id="playlist-art" aria-hidden="true" hidden></div>
+    <div class="track-list">
+      <p id="empty">Start playback in YouTube Music to see the queue.</p>
+      <ol id="tracks" aria-label="Playback queue"></ol>
+    </div>
+    <footer class="footer">
+      <button type="button" class="utility" data-action="player">Player</button>
+      <button type="button" class="utility library" data-action="library">YouTube Music<span class="icon launch" aria-hidden="true">↗</span></button>
+    </footer>
+  </main>
+</body>
+</html>
