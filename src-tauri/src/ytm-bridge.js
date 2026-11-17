@@ -360,6 +360,27 @@
       attachGraph();
     },
     navigate,
+    banner(text) {
+      document.getElementById("ytamp-banner")?.remove();
+      if (!text) return;
+      const el = document.createElement("div");
+      el.id = "ytamp-banner";
+      el.textContent = text;
+      Object.assign(el.style, {
+        position: "fixed", top: "0", left: "0", right: "0", zIndex: "2147483647",
+        padding: "10px 40px 10px 16px", background: "#1d1d2b", color: "#00e000",
+        font: "13px/1.4 -apple-system, system-ui, sans-serif", borderBottom: "2px solid #4a4a6a",
+      });
+      const close = document.createElement("button");
+      close.textContent = "×";
+      Object.assign(close.style, {
+        position: "absolute", right: "10px", top: "6px", background: "none", border: "0",
+        color: "#ccc", font: "20px/1 sans-serif", cursor: "pointer",
+      });
+      close.onclick = () => el.remove();
+      el.appendChild(close);
+      (document.body || document.documentElement).appendChild(el);
+    },
     refresh() {
       report(true);
     },

@@ -134,7 +134,20 @@ export class YtmMedia {
   private sendEq() {
     if (this.suppress > 0) return;
     clearTimeout(this.eqTimer);
-    this.eqTimer = window.setTimeout(() => sendCommand("eq", this.eq), 15);
+    this.eqTimer = window.setTimeout(() => {
+      sendCommand("eq", this.eq); // Web Audio path (Chromium webviews)
+      this.sendNativeEq();
+    }, 15);
+  }
+
+  /** The native equalizer (Core Audio tap on macOS). */
+  private sendNativeEq() {
+    invoke("audio_params", {
+      on: this.eq.on,
+      preamp: this.eq.preamp,
+      bands: BANDS.map((b) => this.eq.bands[b]),
+      balance: this.balance,
+    }).catch(() => {});
   }
 
   /** Re-send everything Winamp owns (after YouTube Music (re)loads). */
@@ -142,6 +155,7 @@ export class YtmMedia {
     sendCommand("volume", this.volume);
     sendCommand("balance", this.balance);
     sendCommand("eq", this.eq);
+    this.sendNativeEq();
     this.lastVolumeSentAt = performance.now();
   }
 
@@ -201,6 +215,7 @@ export class YtmMedia {
   setBalance(balance: number) {
     this.balance = balance;
     this.send("balance", balance);
+    if (this.suppress === 0) this.sendNativeEq();
   }
 
   setPreamp(value: number) {

@@ -15,6 +15,7 @@
     "allow-read-user-skin",
     "allow-open-skins-folder",
     "allow-set-always-on-top",
-    "allow-debug-log"
+    "allow-debug-log",
+    "allow-audio-params"
   ]
 }

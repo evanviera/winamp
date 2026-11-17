@@ -38,6 +38,24 @@ sign in, search and pick music.
   (`src-tauri/capabilities/ytm-bridge.json`). Commands go the other way through
   `eval` of a JSON payload.
 
+## Signing in (through Firefox)
+
+Google sign-in is sent to **Firefox**, where your passwords and passkeys live:
+
+1. Click **Sign in** in the library (or **Account → Sign In with Firefox…**).
+   Google's sign-in page opens in Firefox. If Firefox is already signed in to
+   YouTube, nothing needs confirming.
+2. YTAmp watches Firefox's default profile. As soon as Firefox holds a YouTube
+   session, YTAmp copies the Google and YouTube cookies into the library and
+   reloads it, now signed in.
+
+YTAmp only reads cookies for `google.com` and `youtube.com` (no container or
+partitioned cookies), from a temporary copy of `cookies.sqlite`, and never logs
+their values. It refreshes them from Firefox at each launch, since Google rotates
+session cookies over time. **Account → Sign Out of YouTube Music** clears them
+from YTAmp only; Firefox stays signed in. Turn off **Account → Use Firefox for
+Google Sign-In** to sign in inside the library window instead.
+
 ## Skins
 
 Right-click any Winamp window and choose **Skins** (Webamp's own menu), or use
@@ -62,15 +80,29 @@ Winamp 3/5 "Modern" (`.wal`) skins are a different XML/MAKI format that Webamp
 does not render, so the Winamp 3, 5 and Bento looks are included as their
 community Classic ports.
 
-## Platform notes
+## Equalizer and visualizer
 
-- **macOS.** WebKit cannot route YouTube Music's MediaSource audio through Web
-  Audio (the stream goes silent), so the equalizer and balance do not change the
-  sound. The visualizer animates from a synthesized signal while a track plays.
-- **Windows (WebView2).** The adapter routes audio through a Web Audio graph, so the
-  EQ, preamp and balance shape the sound and the visualizer shows the real waveform.
-  This path has not been tested yet.
-- The overlay covers the primary display only.
+On macOS (14.2 or later) the Winamp equalizer, preamp and balance really
+shape the sound, and the visualizer shows the music that is playing:
+
+- YouTube Music's audio comes from YTAmp's own WebKit helper process. YTAmp
+  taps only that process with a Core Audio process tap, muted while tapped. It
+  runs the audio through a 10-band equalizer (the same filter shapes as Winamp
+  and Webamp) and plays it to your default output. Code: `src-tauri/src/audio/`.
+- The first time, macOS asks to let YTAmp record system audio. If you don't
+  allow it, YTAmp notices the tap is silent, restores normal playback, and says
+  so in the library window. To allow it later, open System Settings → Privacy &
+  Security → Screen & System Audio Recording, then turn on **Window → Real
+  Equalizer and Visualizer**.
+- The engine follows output-device changes (for example AirPods connecting) and
+  YouTube helper restarts. Microphones on headsets are never opened.
+- Turn off **Window → Real Equalizer and Visualizer** to go back to plain
+  playback with a simulated visualizer.
+
+On Windows (WebView2) the adapter uses a Web Audio graph inside the page
+instead. That path is untested.
+
+The overlay covers the primary display only.
 
 ## Develop
 

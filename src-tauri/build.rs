@@ -12,6 +12,7 @@ const COMMANDS: &[&str] = &[
     "open_skins_folder",
     "set_always_on_top",
     "debug_log",
+    "audio_params",
 ];
 
 fn main() {

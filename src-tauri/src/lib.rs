@@ -9,14 +9,17 @@
 //!               An injected adapter (`ytm-bridge.js`) reports playback state and
 //!               runs the transport / EQ commands the Winamp UI sends.
 
-use serde::Serialize;
+mod audio;
+mod firefox;
+
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     fs,
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, Ordering},
-        Mutex,
+        Arc, Mutex,
     },
     thread,
     time::Duration,
@@ -27,6 +30,8 @@ use tauri::{
 };
 
 const YTM_URL: &str = "https://music.youtube.com/";
+const SIGN_IN_URL: &str =
+    "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fmusic.youtube.com%2F";
 const BRIDGE_JS: &str = include_str!("ytm-bridge.js");
 
 #[derive(Default)]
@@ -36,6 +41,57 @@ struct Shared {
     /// True while a mouse button is held inside a Winamp window (dragging).
     captured: AtomicBool,
     on_top: AtomicBool,
+    /// A Firefox sign-in watcher is running.
+    watching_firefox: AtomicBool,
+    firefox_installed: AtomicBool,
+    settings: Mutex<Settings>,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(default, rename_all = "camelCase")]
+struct Settings {
+    /// Send Google sign-in to Firefox instead of the embedded webview.
+    firefox_sign_in: bool,
+    /// The library's session came from Firefox; refresh it from Firefox at launch.
+    synced_from_firefox: bool,
+    /// Process YouTube Music's audio through the Winamp equalizer (macOS).
+    core_audio: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self { firefox_sign_in: true, synced_from_firefox: false, core_audio: true }
+    }
+}
+
+fn settings_path(app: &AppHandle) -> PathBuf {
+    app.path().app_data_dir().unwrap_or_else(|_| std::env::temp_dir()).join("settings.json")
+}
+
+fn load_settings(app: &AppHandle) {
+    let settings = fs::read(settings_path(app))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default();
+    *app.state::<Shared>().settings.lock().unwrap() = settings;
+}
+
+fn update_settings(app: &AppHandle, f: impl FnOnce(&mut Settings)) {
+    let state = app.state::<Shared>();
+    let mut settings = state.settings.lock().unwrap();
+    f(&mut settings);
+    let path = settings_path(app);
+    if let Some(dir) = path.parent() {
+        let _ = fs::create_dir_all(dir);
+    }
+    if let Ok(bytes) = serde_json::to_vec_pretty(&*settings) {
+        let _ = fs::write(path, bytes);
+    }
+}
+
+fn use_firefox(app: &AppHandle) -> bool {
+    let state = app.state::<Shared>();
+    state.firefox_installed.load(Ordering::Relaxed) && state.settings.lock().unwrap().firefox_sign_in
 }
 
 // ---------------------------------------------------------------------------
@@ -44,6 +100,9 @@ struct Shared {
 
 #[tauri::command]
 fn ytm_state(app: AppHandle, state: Value) {
+    if let Some(audio) = app.try_state::<Arc<audio::Audio>>() {
+        audio.note_ytm_state(&state);
+    }
     let _ = app.emit_to("main", "ytm-state", state);
 }
 
@@ -63,6 +122,14 @@ fn ytm_command(app: AppHandle, command: String, value: Option<Value>) -> Result<
     // The payload is serialized JSON, so it is a safe JS literal.
     let js = format!("window.__ytampBridge && window.__ytampBridge.command({payload});");
     library.eval(&js).map_err(|e| e.to_string())
+}
+
+/// Equalizer settings from the Winamp EQ window (slider values 0..=100).
+#[tauri::command]
+fn audio_params(app: AppHandle, on: bool, preamp: f32, bands: Vec<f32>, balance: f32) {
+    if let Some(audio) = app.try_state::<Arc<audio::Audio>>() {
+        audio.params.set(on, preamp, &bands, balance);
+    }
 }
 
 #[tauri::command]
@@ -175,6 +242,135 @@ fn reveal(path: &std::path::Path) {
 }
 
 // ---------------------------------------------------------------------------
+// Sign-in through Firefox
+// ---------------------------------------------------------------------------
+
+/// Show (or with `None`, remove) a notice at the top of the library window.
+fn library_banner(app: &AppHandle, text: Option<&str>) {
+    if let Some(library) = app.get_webview_window("library") {
+        let payload = serde_json::json!({ "cmd": "banner", "value": text });
+        let _ = library.eval(&format!(
+            "window.__ytampBridge && window.__ytampBridge.command({payload});"
+        ));
+    }
+}
+
+/// Copy Firefox's Google/YouTube session into the library webview.
+/// Returns false when Firefox is not signed in to YouTube.
+fn import_firefox_session(app: &AppHandle) -> Result<bool, String> {
+    let profile = firefox::default_profile().ok_or("No Firefox profile found.")?;
+    let cookies = firefox::read_cookies(&profile)?;
+    if !firefox::is_signed_in(&cookies) {
+        return Ok(false);
+    }
+    let library = app.get_webview_window("library").ok_or("library window missing")?;
+    let mut failed = 0;
+    for cookie in &cookies {
+        if library.set_cookie(firefox::to_webview_cookie(cookie)).is_err() {
+            failed += 1;
+        }
+    }
+    if failed > 0 {
+        eprintln!("[ytamp] {failed} of {} Firefox cookies could not be set", cookies.len());
+    }
+    update_settings(app, |s| s.synced_from_firefox = true);
+    Ok(true)
+}
+
+fn reload_library(app: &AppHandle) {
+    if let Some(library) = app.get_webview_window("library") {
+        let _ = library.navigate(YTM_URL.parse().expect("valid url"));
+    }
+}
+
+/// Open Google sign-in in Firefox, then import the session as soon as Firefox
+/// has one. Runs on a background thread.
+fn sign_in_with_firefox(app: AppHandle, url: String) {
+    thread::spawn(move || {
+        let state = app.state::<Shared>();
+        if state.watching_firefox.swap(true, Ordering::SeqCst) {
+            return; // already waiting for a sign-in; don't open more tabs
+        }
+        if !firefox::open(&url) {
+            state.watching_firefox.store(false, Ordering::SeqCst);
+            library_banner(&app, Some("Could not open Firefox."));
+            return;
+        }
+        library_banner(
+            &app,
+            Some("Sign in to YouTube in Firefox. YTAmp picks up the sign-in automatically."),
+        );
+        // Wait up to ten minutes for Firefox to hold a YouTube session.
+        let mut outcome = Err("Timed out waiting for the Firefox sign-in.".to_string());
+        for _ in 0..300 {
+            match import_firefox_session(&app) {
+                Ok(true) => {
+                    outcome = Ok(());
+                    break;
+                }
+                Ok(false) => {}
+                Err(e) => {
+                    outcome = Err(e);
+                    break;
+                }
+            }
+            thread::sleep(Duration::from_secs(2));
+        }
+        state.watching_firefox.store(false, Ordering::SeqCst);
+        match outcome {
+            Ok(()) => {
+                reload_library(&app);
+                toggle_library_window(&app, Some(true));
+            }
+            Err(e) => library_banner(&app, Some(&e)),
+        }
+    });
+}
+
+fn import_now(app: AppHandle) {
+    thread::spawn(move || match import_firefox_session(&app) {
+        Ok(true) => reload_library(&app),
+        Ok(false) => library_banner(
+            &app,
+            Some("Firefox is not signed in to YouTube. Use Account → Sign In with Firefox."),
+        ),
+        Err(e) => library_banner(&app, Some(&e)),
+    });
+}
+
+fn sign_out(app: AppHandle) {
+    thread::spawn(move || {
+        update_settings(&app, |s| s.synced_from_firefox = false);
+        if let Some(library) = app.get_webview_window("library") {
+            for cookie in library.cookies().unwrap_or_default() {
+                let domain = cookie.domain().unwrap_or("").to_string();
+                let ours = ["youtube.com", "google.com"]
+                    .iter()
+                    .any(|d| domain == *d || domain.ends_with(&format!(".{d}")));
+                if ours {
+                    // The domain getter drops the leading dot, so a domain
+                    // cookie (".youtube.com") is only matched with the extra
+                    // dot added back (see firefox::to_webview_cookie).
+                    let mut dotted = cookie.clone();
+                    dotted.set_domain(format!("..{domain}"));
+                    let _ = library.delete_cookie(dotted);
+                    let _ = library.delete_cookie(cookie);
+                }
+            }
+        }
+        reload_library(&app);
+    });
+}
+
+/// Google sign-in pages that should open in Firefox instead.
+fn is_google_sign_in(url: &tauri::Url) -> bool {
+    url.host_str() == Some("accounts.google.com")
+        && ["/ServiceLogin", "/signin", "/v3/signin", "/AccountChooser", "/InteractiveLogin", "/AddSession"]
+            .iter()
+            .any(|p| url.path().starts_with(p))
+}
+
+// ---------------------------------------------------------------------------
 // Windows
 // ---------------------------------------------------------------------------
 
@@ -235,26 +431,39 @@ fn build_library(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .ok()
         .filter(|u| cfg!(debug_assertions) && u.starts_with("https://music.youtube.com/"))
         .unwrap_or_else(|| YTM_URL.to_string());
+    // When the session came from Firefox, refresh it from Firefox before the
+    // first page load (Google rotates session cookies over time).
+    let resync = use_firefox(app) && app.state::<Shared>().settings.lock().unwrap().synced_from_firefox;
+    let first_url = if resync { "about:blank".to_string() } else { start.clone() };
+    let nav_app = app.clone();
     let mut builder = WebviewWindowBuilder::new(
         app,
         "library",
-        WebviewUrl::External(start.parse().expect("valid url")),
+        WebviewUrl::External(first_url.parse().expect("valid url")),
     )
     .title("Winamp Library — YouTube Music")
     .min_inner_size(640.0, 420.0)
     .visible(false)
     .initialization_script(BRIDGE_JS)
-    .on_navigation(|url| {
-        // Keep the library on Google/YouTube; everything else opens in the browser.
-        let host = url.host_str().unwrap_or("");
-        let allowed = ["youtube.com", "google.com", "gstatic.com", "googleusercontent.com", "youtube-nocookie.com"]
-            .iter()
-            .any(|d| host == *d || host.ends_with(&format!(".{d}")));
-        if !allowed && (url.scheme() == "https" || url.scheme() == "http") {
-            reveal_url(url.as_str());
+    // wry calls this for every frame, so it must never block or redirect
+    // ordinary iframes; it only diverts Google sign-in to Firefox.
+    .on_navigation(move |url| {
+        if is_google_sign_in(url) && use_firefox(&nav_app) {
+            sign_in_with_firefox(nav_app.clone(), url.to_string());
             return false;
         }
         true
+    })
+    .on_new_window({
+        let app = app.clone();
+        move |url, _features| {
+            if is_google_sign_in(&url) && use_firefox(&app) {
+                sign_in_with_firefox(app.clone(), url.to_string());
+            } else if url.scheme() == "https" || url.scheme() == "http" {
+                reveal_url(url.as_str());
+            }
+            tauri::webview::NewWindowResponse::Deny
+        }
     });
 
     // First launch puts Winamp at the top left (see main.ts); the library sits
@@ -284,6 +493,18 @@ fn build_library(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     }
 
     let window = builder.build()?;
+    if resync {
+        let app = app.clone();
+        let library = window.clone();
+        thread::spawn(move || {
+            if let Err(e) = import_firefox_session(&app) {
+                eprintln!("[ytamp] Firefox session refresh failed: {e}");
+            }
+            if let Ok(url) = start.parse() {
+                let _ = library.navigate(url);
+            }
+        });
+    }
     window.on_window_event({
         let window = window.clone();
         move |event| {
@@ -410,10 +631,33 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
             )?,
             &MenuItem::with_id(app, "win:double", "Double Size", true, Some("CmdOrCtrl+D"))?,
             &PredefinedMenuItem::separator(app)?,
+            &CheckMenuItem::with_id(
+                app,
+                "win:coreaudio",
+                "Real Equalizer and Visualizer",
+                cfg!(target_os = "macos"),
+                cfg!(target_os = "macos") && app.state::<Shared>().settings.lock().unwrap().core_audio,
+                None::<&str>,
+            )?,
+            &PredefinedMenuItem::separator(app)?,
             &PredefinedMenuItem::minimize(app, None)?,
         ],
     )?;
-    Menu::with_items(app, &[&app_menu, &edit, &playback, &skins, &window])
+    let use_ff = app.state::<Shared>().settings.lock().unwrap().firefox_sign_in;
+    let has_ff = app.state::<Shared>().firefox_installed.load(Ordering::Relaxed);
+    let account = Submenu::with_items(
+        app,
+        "Account",
+        true,
+        &[
+            &MenuItem::with_id(app, "acct:firefox", "Sign In with Firefox…", has_ff, None::<&str>)?,
+            &MenuItem::with_id(app, "acct:import", "Import Sign-In from Firefox Now", has_ff, None::<&str>)?,
+            &CheckMenuItem::with_id(app, "acct:usefirefox", "Use Firefox for Google Sign-In", has_ff, use_ff && has_ff, None::<&str>)?,
+            &PredefinedMenuItem::separator(app)?,
+            &MenuItem::with_id(app, "acct:signout", "Sign Out of YouTube Music", true, None::<&str>)?,
+        ],
+    )?;
+    Menu::with_items(app, &[&app_menu, &edit, &playback, &skins, &account, &window])
 }
 
 #[derive(serde::Deserialize)]
@@ -469,6 +713,25 @@ fn handle_menu(app: &AppHandle, id: &str) {
             }
         }
         "skin:folder" => reveal(&skins_dir(app)),
+        "acct:firefox" => sign_in_with_firefox(app.clone(), SIGN_IN_URL.to_string()),
+        "acct:import" => import_now(app.clone()),
+        "acct:signout" => sign_out(app.clone()),
+        "win:coreaudio" => {
+            update_settings(app, |s| s.core_audio = !s.core_audio);
+            let on = app.state::<Shared>().settings.lock().unwrap().core_audio;
+            if let Some(audio) = app.try_state::<Arc<audio::Audio>>() {
+                audio.set_enabled(on);
+            }
+            if let Ok(menu) = build_menu(app) {
+                let _ = app.set_menu(menu);
+            }
+        }
+        "acct:usefirefox" => {
+            update_settings(app, |s| s.firefox_sign_in = !s.firefox_sign_in);
+            if let Ok(menu) = build_menu(app) {
+                let _ = app.set_menu(menu);
+            }
+        }
         "skin:reload" => {
             if let Ok(menu) = build_menu(app) {
                 let _ = app.set_menu(menu);
@@ -501,20 +764,35 @@ pub fn run() {
             open_skins_folder,
             set_always_on_top,
             debug_log,
+            audio_params,
         ])
-        .menu(build_menu)
+        .menu(|app| {
+            let state = app.state::<Shared>();
+            state.firefox_installed.store(firefox::installed(), Ordering::Relaxed);
+            load_settings(app);
+            build_menu(app)
+        })
         .on_menu_event(|app, event| handle_menu(app, event.id().as_ref()))
         .setup(|app| {
             let handle = app.handle().clone();
             build_library(&handle)?;
             let overlay = build_overlay(&handle)?;
             overlay.show()?;
-            hit_test_loop(handle);
+            hit_test_loop(handle.clone());
+            let core_audio = app.state::<Shared>().settings.lock().unwrap().core_audio;
+            let engine = Arc::new(audio::Audio::new(core_audio));
+            app.manage(engine.clone());
+            engine.start(handle);
             Ok(())
         })
         .build(tauri::generate_context!())
         .expect("error while building YTAmp")
         .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                if let Some(audio) = app.try_state::<Arc<audio::Audio>>() {
+                    audio.shutdown();
+                }
+            }
             // Clicking the Dock icon brings a minimized Winamp back.
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = event {
@@ -524,7 +802,6 @@ pub fn run() {
                     let _ = main.set_focus();
                 }
             }
-            #[cfg(not(target_os = "macos"))]
-            let _ = (app, event);
+
         });
 }
