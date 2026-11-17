@@ -32,9 +32,19 @@ sign in, search and pick music.
   an entry to jump to it. Next, Previous, Play, Pause, Stop, seeking, volume,
   Shuffle and Repeat all drive YouTube Music. Removing or reordering entries in
   the Winamp playlist is ignored, because the queue is the source of truth.
-- **Eject, Play with an empty playlist, and the playlist's ADD/LIST buttons** open
+- **Load Playlist** (the playlist's LIST ▸ Load list button, or ⌘O) opens a
+  Windows 98-style dialog listing your YouTube Music playlists and saved albums.
+  Double-click one (or press Enter) to replace the playlist with it and play.
+  **Add Bookmark** (Alt+B) puts it in the **Bookmarks** menu for one-click play,
+  like Winamp 2's bookmarks.
+- **Eject, Play with an empty playlist, and the playlist's ADD button** open
   the Media Library. Dropping a YouTube or YouTube Music link onto Winamp opens it there.
-- **Only `ytm_state` and `ytm_vis` are exposed to music.youtube.com**
+- **Library data** (playlists, albums) comes from YouTube Music's own internal
+  API, called by the adapter inside the signed-in page (`requests` in
+  `ytm-bridge.js`). Playing a playlist goes through YouTube Music's player, so its
+  queue stays the source of truth. These endpoints are undocumented, so a YouTube
+  Music update can break a list; it then shows an error instead of entries.
+- **Only `ytm_state`, `ytm_vis` and `ytm_result` are exposed to music.youtube.com**
   (`src-tauri/capabilities/ytm-bridge.json`). Commands go the other way through
   `eval` of a JSON payload.
 

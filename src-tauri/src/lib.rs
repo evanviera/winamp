@@ -58,11 +58,20 @@ struct Settings {
     core_audio: bool,
     /// MilkDrop only cycles through presets written by Ryan Geiss.
     geiss_only: bool,
+    /// Playlists and albums in the Bookmarks menu.
+    bookmarks: Vec<Bookmark>,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+struct Bookmark {
+    title: String,
+    playlist_id: String,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { firefox_sign_in: true, synced_from_firefox: false, core_audio: true, geiss_only: false }
+        Self { firefox_sign_in: true, synced_from_firefox: false, core_audio: true, geiss_only: false, bookmarks: Vec::new() }
     }
 }
 
@@ -111,6 +120,12 @@ fn ytm_state(app: AppHandle, state: Value) {
 #[tauri::command]
 fn ytm_vis(app: AppHandle, data: String) {
     let _ = app.emit_to("main", "ytm-vis", data);
+}
+
+/// The answer to a data request the overlay sent through `ytm_command`.
+#[tauri::command]
+fn ytm_result(app: AppHandle, id: String, ok: bool, data: Value) {
+    let _ = app.emit_to("main", "ytm-result", serde_json::json!({ "id": id, "ok": ok, "data": data }));
 }
 
 // ---------------------------------------------------------------------------
@@ -194,6 +209,32 @@ fn skins_dir(app: &AppHandle) -> PathBuf {
         .join("Skins");
     let _ = fs::create_dir_all(&dir);
     dir
+}
+
+/// Adds a playlist or album to the Bookmarks menu (no duplicates).
+#[tauri::command]
+fn add_bookmark(app: AppHandle, title: String, playlist_id: String) -> bool {
+    let mut added = false;
+    update_settings(&app, |s| {
+        if !s.bookmarks.iter().any(|b| b.playlist_id == playlist_id) {
+            s.bookmarks.push(Bookmark { title: title.clone(), playlist_id: playlist_id.clone() });
+            added = true;
+        }
+    });
+    if added {
+        if let Ok(menu) = build_menu(&app) {
+            let _ = app.set_menu(menu);
+        }
+    }
+    added
+}
+
+fn play_playlist(app: &AppHandle, playlist_id: &str) {
+    let _ = ytm_command(
+        app.clone(),
+        "playPlaylist".into(),
+        Some(serde_json::json!({ "playlistId": playlist_id })),
+    );
 }
 
 /// Overlay preferences kept on the Rust side (they drive menu check marks).
@@ -615,6 +656,8 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         "Playback",
         true,
         &[
+            &MenuItem::with_id(app, "playlist:load", "Load Playlist…", true, Some("CmdOrCtrl+O"))?,
+            &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, "pb:previous", "Previous", true, None::<&str>)?,
             &MenuItem::with_id(app, "pb:play", "Play", true, None::<&str>)?,
             &MenuItem::with_id(app, "pb:pause", "Pause", true, None::<&str>)?,
@@ -623,6 +666,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         ],
     )?;
     let skins = build_skins_menu(app)?;
+    let bookmarks = build_bookmarks_menu(app)?;
     let geiss_only = app.state::<Shared>().settings.lock().unwrap().geiss_only;
     let vis = Submenu::with_items(
         app,
@@ -683,7 +727,27 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
             &MenuItem::with_id(app, "acct:signout", "Sign Out of YouTube Music", true, None::<&str>)?,
         ],
     )?;
-    Menu::with_items(app, &[&app_menu, &edit, &playback, &skins, &vis, &account, &window])
+    Menu::with_items(app, &[&app_menu, &edit, &playback, &bookmarks, &skins, &vis, &account, &window])
+}
+
+/// Winamp 2's Bookmarks menu: one click plays a playlist or album.
+fn build_bookmarks_menu(app: &AppHandle) -> tauri::Result<Submenu<tauri::Wry>> {
+    let menu = Submenu::new(app, "Bookmarks", true)?;
+    let bookmarks = app.state::<Shared>().settings.lock().unwrap().bookmarks.clone();
+    if bookmarks.is_empty() {
+        menu.append(&MenuItem::new(app, "(no bookmarks)", false, None::<&str>)?)?;
+    }
+    for (i, b) in bookmarks.iter().enumerate() {
+        menu.append(&MenuItem::with_id(app, format!("bm:play:{i}"), &b.title, true, None::<&str>)?)?;
+    }
+    menu.append(&PredefinedMenuItem::separator(app)?)?;
+    menu.append(&MenuItem::with_id(app, "playlist:load", "Load Playlist…", true, None::<&str>)?)?;
+    let remove = Submenu::new(app, "Remove Bookmark", !bookmarks.is_empty())?;
+    for (i, b) in bookmarks.iter().enumerate() {
+        remove.append(&MenuItem::with_id(app, format!("bm:remove:{i}"), &b.title, true, None::<&str>)?)?;
+    }
+    menu.append(&remove)?;
+    Ok(menu)
 }
 
 #[derive(serde::Deserialize)]
@@ -728,6 +792,24 @@ fn build_skins_menu(app: &AppHandle) -> tauri::Result<Submenu<tauri::Wry>> {
 }
 
 fn handle_menu(app: &AppHandle, id: &str) {
+    if let Some(n) = id.strip_prefix("bm:play:").and_then(|n| n.parse::<usize>().ok()) {
+        let bookmark = app.state::<Shared>().settings.lock().unwrap().bookmarks.get(n).cloned();
+        if let Some(b) = bookmark {
+            play_playlist(app, &b.playlist_id);
+        }
+        return;
+    }
+    if let Some(n) = id.strip_prefix("bm:remove:").and_then(|n| n.parse::<usize>().ok()) {
+        update_settings(app, |s| {
+            if n < s.bookmarks.len() {
+                s.bookmarks.remove(n);
+            }
+        });
+        if let Ok(menu) = build_menu(app) {
+            let _ = app.set_menu(menu);
+        }
+        return;
+    }
     match id {
         "win:library" => toggle_library_window(app, None),
         "win:ontop" => {
@@ -787,8 +869,10 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             ytm_state,
             ytm_vis,
+            ytm_result,
             ytm_command,
             vis_settings,
+            add_bookmark,
             toggle_library,
             set_hit_regions,
             set_pointer_captured,

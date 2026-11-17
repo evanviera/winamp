@@ -3,6 +3,8 @@
 // * Reports playback state, the play queue and the current position to the
 //   Winamp overlay (`ytm_state`).
 // * Runs transport commands sent by the overlay (`window.__ytampBridge.command`).
+// * Answers data requests from the overlay (library playlists, ...) with
+//   YouTube Music's own InnerTube API and the signed-in session (`ytm_result`).
 // * Routes the page's <video> through a Web Audio graph so the Winamp
 //   equalizer, preamp and balance really shape the sound, and streams the
 //   waveform to the Winamp visualizer (`ytm_vis`).
@@ -306,6 +308,171 @@
     } catch {}
   }
 
+  // --- YouTube Music data (InnerTube, the API the page itself uses) -------------
+
+  const cfg = (key) => {
+    try {
+      return window.ytcfg?.get?.(key);
+    } catch {
+      return undefined;
+    }
+  };
+
+  const cookie = (name) => {
+    for (const part of document.cookie.split("; ")) {
+      const eq = part.indexOf("=");
+      if (part.slice(0, eq) === name) return part.slice(eq + 1);
+    }
+    return null;
+  };
+
+  async function sha1Hex(s) {
+    const digest = await crypto.subtle.digest("SHA-1", new TextEncoder().encode(s));
+    return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+  }
+
+  // Same authorization the page sends: hashes of the SAPISID cookies.
+  async function authorization() {
+    const ts = Math.floor(Date.now() / 1000);
+    const parts = [];
+    for (const [name, scheme] of [
+      ["SAPISID", "SAPISIDHASH"],
+      ["__Secure-1PAPISID", "SAPISID1PHASH"],
+      ["__Secure-3PAPISID", "SAPISID3PHASH"],
+    ]) {
+      const value = cookie(name);
+      if (value) parts.push(`${scheme} ${ts}_${await sha1Hex(`${ts} ${value} ${location.origin}`)}`);
+    }
+    return parts.join(" ");
+  }
+
+  async function innertube(endpoint, body) {
+    const context = cfg("INNERTUBE_CONTEXT");
+    if (!context) throw new Error("YouTube Music is still loading. Try again in a moment.");
+    const headers = {
+      "Content-Type": "application/json",
+      "X-Origin": location.origin,
+      "X-Goog-AuthUser": String(cfg("SESSION_INDEX") ?? 0),
+      "X-Youtube-Client-Name": String(cfg("INNERTUBE_CONTEXT_CLIENT_NAME") ?? 67),
+      "X-Youtube-Client-Version": String(cfg("INNERTUBE_CLIENT_VERSION") ?? context.client?.clientVersion ?? ""),
+    };
+    const visitor = cfg("VISITOR_DATA");
+    if (visitor) headers["X-Goog-Visitor-Id"] = visitor;
+    const auth = await authorization();
+    if (auth) headers.Authorization = auth;
+    const res = await fetch(`/youtubei/v1/${endpoint}?prettyPrint=false`, {
+      method: "POST",
+      credentials: "include",
+      headers,
+      body: JSON.stringify({ context, ...body }),
+    });
+    if (!res.ok) throw new Error(`YouTube Music answered ${res.status}.`);
+    return res.json();
+  }
+
+  // Responses are deeply nested renderer trees whose exact paths change often,
+  // so items are found by renderer name wherever they are.
+  function findAll(node, key, out = []) {
+    if (!node || typeof node !== "object") return out;
+    if (Array.isArray(node)) {
+      for (const n of node) findAll(n, key, out);
+      return out;
+    }
+    for (const k in node) {
+      if (k === key) out.push(node[k]);
+      else findAll(node[k], key, out);
+    }
+    return out;
+  }
+  const findFirst = (node, key) => findAll(node, key)[0];
+  const textOf = (t) => (t ? t.simpleText ?? (t.runs || []).map((r) => r.text).join("") : "");
+
+  // A playable collection (playlist, album, mix) from a library grid or list item.
+  function collection(r, title, info) {
+    const browseId = r.navigationEndpoint?.browseEndpoint?.browseId || null;
+    const play = findFirst(r, "watchPlaylistEndpoint") || findFirst(r, "watchEndpoint");
+    const playlistId = play?.playlistId || (browseId && browseId.startsWith("VL") ? browseId.slice(2) : null);
+    if (!playlistId || !title) return null;
+    return { title, info, playlistId, browseId };
+  }
+
+  function collections(json) {
+    const items = [];
+    for (const r of findAll(json, "musicTwoRowItemRenderer")) {
+      items.push(collection(r, textOf(r.title), textOf(r.subtitle)));
+    }
+    for (const r of findAll(json, "musicResponsiveListItemRenderer")) {
+      const cols = (r.flexColumns || []).map((c) => textOf(c.musicResponsiveListItemFlexColumnRenderer?.text));
+      items.push(collection(r, cols[0], cols.slice(1).filter(Boolean).join(" • ")));
+    }
+    return items.filter(Boolean);
+  }
+
+  const continuationOf = (json) =>
+    findFirst(json, "nextContinuationData")?.continuation || findFirst(json, "continuationCommand")?.token || null;
+
+  // A library shelf with all of its pages.
+  async function browseAll(browseId, maxPages = 20) {
+    let json = await innertube("browse", { browseId });
+    const seen = new Set();
+    const items = [];
+    for (let page = 0; page < maxPages; page++) {
+      let added = 0;
+      for (const item of collections(json)) {
+        if (seen.has(item.playlistId)) continue;
+        seen.add(item.playlistId);
+        items.push(item);
+        added++;
+      }
+      const token = continuationOf(json);
+      if (!token || !added) break;
+      json = await innertube("browse", { continuation: token });
+    }
+    return items;
+  }
+
+  const requests = {
+    async library() {
+      if (!cfg("LOGGED_IN")) return { signedIn: false, playlists: [], albums: [] };
+      const [playlists, albums] = await Promise.all([
+        browseAll("FEmusic_liked_playlists"),
+        browseAll("FEmusic_liked_albums").catch(() => []),
+      ]);
+      return { signedIn: true, playlists, albums };
+    },
+  };
+
+  async function request({ id, kind, args }) {
+    try {
+      const fn = requests[kind];
+      if (!fn) throw new Error(`Unknown request: ${kind}`);
+      invoke("ytm_result", { id, ok: true, data: await fn(args || {}) });
+    } catch (e) {
+      invoke("ytm_result", { id, ok: false, data: String(e?.message || e) });
+    }
+  }
+
+  // Start a playlist, album or mix in YouTube Music's own player, so its queue
+  // (mirrored into the Winamp playlist) stays the source of truth.
+  function playPlaylist({ playlistId, videoId }) {
+    if (!playlistId) return;
+    const endpoint = { watchEndpoint: { playlistId, ...(videoId ? { videoId } : {}) } };
+    const app = $("ytmusic-app");
+    const started = () => new URL(location.href).searchParams.get("list") === playlistId;
+    try {
+      app?.dispatchEvent(new CustomEvent("yt-navigate", { bubbles: true, composed: true, detail: { endpoint } }));
+    } catch {}
+    // If the in-app navigation did not take, load the watch page directly.
+    setTimeout(() => {
+      if (!started()) {
+        const u = new URL("/watch", location.origin);
+        if (videoId) u.searchParams.set("v", videoId);
+        u.searchParams.set("list", playlistId);
+        location.assign(u.toString());
+      }
+    }, 2500);
+  }
+
   const commands = {
     play,
     pause,
@@ -360,6 +527,8 @@
       attachGraph();
     },
     navigate,
+    request,
+    playPlaylist,
     banner(text) {
       document.getElementById("ytamp-banner")?.remove();
       if (!text) return;

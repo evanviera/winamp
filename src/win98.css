@@ -1,0 +1,257 @@
+/*
+ * Windows 98 dialog chrome. In 1999 Winamp's skinned windows sat next to
+ * plain Win32 dialogs (Open, Preferences, Jump to file), and those dialogs
+ * looked like this whatever skin was active.
+ */
+.w98-window {
+  position: fixed;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  padding: 3px;
+  background: #c0c0c0;
+  color: #000;
+  font: 11px/13px Tahoma, "MS Sans Serif", Geneva, Verdana, sans-serif;
+  -webkit-font-smoothing: none;
+  user-select: none;
+  cursor: default;
+  box-shadow:
+    inset -1px -1px #0a0a0a,
+    inset 1px 1px #dfdfdf,
+    inset -2px -2px #808080,
+    inset 2px 2px #fff;
+}
+
+.w98-titlebar {
+  display: flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 2px 0 3px;
+  background: linear-gradient(90deg, #000080, #1084d0);
+  color: #fff;
+  font-weight: bold;
+}
+.w98-window:not(.w98-active) .w98-titlebar {
+  background: linear-gradient(90deg, #808080, #b5b5b5);
+  color: #c0c0c0;
+}
+.w98-titlebar span {
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.w98-close {
+  width: 16px;
+  height: 14px;
+  padding: 0;
+  border: 0;
+  background: #c0c0c0;
+  font: bold 11px/12px Tahoma, Geneva, sans-serif;
+  color: #000;
+  box-shadow:
+    inset -1px -1px #0a0a0a,
+    inset 1px 1px #fff,
+    inset -2px -2px #808080,
+    inset 2px 2px #dfdfdf;
+}
+.w98-close:active {
+  box-shadow:
+    inset -1px -1px #fff,
+    inset 1px 1px #0a0a0a,
+    inset -2px -2px #dfdfdf,
+    inset 2px 2px #808080;
+}
+
+.w98-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+  padding: 8px 6px 6px;
+}
+
+.w98-button {
+  min-width: 75px;
+  height: 23px;
+  padding: 0 8px;
+  border: 0;
+  background: #c0c0c0;
+  color: #000;
+  font: inherit;
+  box-shadow:
+    inset -1px -1px #0a0a0a,
+    inset 1px 1px #fff,
+    inset -2px -2px #808080,
+    inset 2px 2px #dfdfdf;
+}
+.w98-button.w98-default {
+  outline: 1px solid #000;
+  outline-offset: -1px;
+}
+.w98-button:active:not(:disabled) {
+  box-shadow:
+    inset -1px -1px #fff,
+    inset 1px 1px #0a0a0a,
+    inset -2px -2px #dfdfdf,
+    inset 2px 2px #808080;
+  padding-top: 2px;
+}
+.w98-button:disabled {
+  color: #808080;
+  text-shadow: 1px 1px #fff;
+}
+.w98-button:focus-visible {
+  outline: 1px dotted #000;
+  outline-offset: -4px;
+}
+
+.w98-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+/* Tab control */
+.w98-tabs {
+  display: flex;
+  padding-left: 2px;
+  margin-bottom: -6px;
+  position: relative;
+  z-index: 1;
+}
+.w98-tab {
+  padding: 2px 10px 3px;
+  margin-top: 2px;
+  background: #c0c0c0;
+  box-shadow:
+    inset -1px 0 #0a0a0a,
+    inset 1px 1px #fff,
+    inset -2px 0 #808080,
+    inset 2px 2px #dfdfdf;
+}
+.w98-tab.w98-selected {
+  margin: 0 -2px -1px;
+  padding: 3px 12px 5px;
+  background: #c0c0c0;
+}
+.w98-tabpanel {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+  padding: 10px 8px 8px;
+  box-shadow:
+    inset -1px -1px #0a0a0a,
+    inset 1px 1px #fff,
+    inset -2px -2px #808080,
+    inset 2px 2px #dfdfdf;
+}
+
+/* List view in report mode */
+.w98-listview {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background: #fff;
+  box-shadow:
+    inset -1px -1px #fff,
+    inset 1px 1px #808080,
+    inset -2px -2px #dfdfdf,
+    inset 2px 2px #0a0a0a;
+  padding: 2px;
+  outline: none;
+  /* Keep scrolled-to rows clear of the sticky column header. */
+  scroll-padding-top: 17px;
+}
+.w98-listview table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+.w98-listview th {
+  position: sticky;
+  top: 0;
+  height: 17px;
+  padding: 0 6px;
+  text-align: left;
+  font-weight: normal;
+  background: #c0c0c0;
+  box-shadow:
+    inset -1px -1px #0a0a0a,
+    inset 1px 1px #fff,
+    inset -2px -2px #808080;
+}
+.w98-listview td {
+  height: 16px;
+  padding: 0 6px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.w98-listview tr.w98-selected td {
+  background: #000080;
+  color: #fff;
+}
+.w98-listview:focus tr.w98-selected td:first-child {
+  outline: 1px dotted #ff0;
+  outline-offset: -1px;
+}
+
+.w98-status {
+  min-height: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Windows 98 scroll bars (WebKit draws borders, not box-shadows, on these) */
+.w98-listview::-webkit-scrollbar {
+  width: 16px;
+  height: 16px;
+  background: #c0c0c0;
+}
+.w98-listview::-webkit-scrollbar-track {
+  background-color: #dfdfdf;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='2' height='2'%3E%3Crect width='1' height='1' fill='%23fff'/%3E%3Crect x='1' y='1' width='1' height='1' fill='%23fff'/%3E%3C/svg%3E");
+}
+.w98-listview::-webkit-scrollbar-thumb,
+.w98-listview::-webkit-scrollbar-button {
+  background-color: #c0c0c0;
+  border: 2px solid;
+  border-color: #fff #0a0a0a #0a0a0a #fff;
+  min-height: 12px;
+}
+.w98-listview::-webkit-scrollbar-button {
+  display: block;
+  height: 16px;
+}
+.w98-listview::-webkit-scrollbar-button:vertical:start:decrement,
+.w98-listview::-webkit-scrollbar-button:vertical:end:increment {
+  display: block;
+  width: 16px;
+  height: 16px;
+  box-sizing: border-box;
+  background-repeat: no-repeat;
+  background-position: center;
+}
+.w98-listview::-webkit-scrollbar-button:vertical:start:increment,
+.w98-listview::-webkit-scrollbar-button:vertical:end:decrement {
+  display: none;
+}
+.w98-listview::-webkit-scrollbar-button:vertical:start:decrement {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7' height='4'%3E%3Cpath d='M3 0h1v1h1v1h1v1h1v1H0V3h1V2h1V1h1z'/%3E%3C/svg%3E");
+}
+.w98-listview::-webkit-scrollbar-button:vertical:end:increment {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7' height='4'%3E%3Cpath d='M0 0h7v1H6v1H5v1H4v1H3V3H2V2H1V1H0z'/%3E%3C/svg%3E");
+}
+.w98-listview::-webkit-scrollbar-button:active {
+  border-color: #808080;
+  border-width: 1px;
+}
+.w98-listview::-webkit-scrollbar-corner {
+  background: #c0c0c0;
+}

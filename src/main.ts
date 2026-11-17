@@ -6,6 +6,7 @@ import { YtmSync, guardMiddleware, type FullState, type TimeState } from "./sync
 import { trackHitRegions } from "./overlay";
 import { loadSkinList, type SkinEntry } from "./skins";
 import { MilkdropControl, butterchurnOptions } from "./milkdrop";
+import { openLoadPlaylist } from "./loadList";
 import {
   clearSkinData,
   loadLayout,
@@ -107,7 +108,7 @@ async function boot() {
       return null;
     },
     handleLoadListEvent: () => {
-      showLibrary();
+      openLoadPlaylist();
       return null;
     },
     handleSaveListEvent: () => null,
@@ -227,6 +228,8 @@ async function boot() {
       skinIndex = current ? skins.findIndex((s) => s.key === current) : null;
       if (skinIndex === -1) skinIndex = null;
       store.dispatch({ type: "SET_AVAILABLE_SKINS", skins: skins.map(({ url, name }) => ({ url, name })) });
+    } else if (id === "playlist:load") {
+      openLoadPlaylist();
     } else if (id === "vis:milkdrop") {
       store.dispatch({ type: "TOGGLE_WINDOW", windowId: "milkdrop" });
     } else if (id === "vis:desktop" || id === "vis:fullscreen") {

@@ -7,6 +7,7 @@
     "core:default",
     "allow-ytm-command",
     "allow-vis-settings",
+    "allow-add-bookmark",
     "allow-toggle-library",
     "allow-set-hit-regions",
     "allow-set-pointer-captured",
