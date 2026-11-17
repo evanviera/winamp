@@ -2,6 +2,7 @@ const COMMANDS: &[&str] = &[
     "ytm_state",
     "ytm_vis",
     "ytm_command",
+    "vis_settings",
     "toggle_library",
     "set_hit_regions",
     "set_pointer_captured",

@@ -5,14 +5,16 @@
 
 const LAYOUT_KEY = "ytamp.layout.v1";
 
-type WindowId = "main" | "equalizer" | "playlist";
-const WINDOW_IDS: WindowId[] = ["main", "equalizer", "playlist"];
+type WindowId = "main" | "equalizer" | "playlist" | "milkdrop";
+const WINDOW_IDS: WindowId[] = ["main", "equalizer", "playlist", "milkdrop"];
 
 export interface SavedLayout {
   positions: Record<WindowId, { x: number; y: number }>;
   open: Record<WindowId, boolean>;
   shade: Record<WindowId, boolean>;
   playlistSize: [number, number];
+  /** Missing in layouts saved before MilkDrop was added. */
+  milkdropSize?: [number, number];
   doubled: boolean;
   volume: number;
   balance: number;
@@ -20,6 +22,8 @@ export interface SavedLayout {
   timeMode: string;
   visualizerStyle: number;
   skinIndex: number | null;
+  /** Stable id of the active listed skin (the index shifts when skins are added). */
+  skinKey?: string | null;
 }
 
 export function loadLayout(): SavedLayout | null {
@@ -31,15 +35,16 @@ export function loadLayout(): SavedLayout | null {
   }
 }
 
-export function snapshot(state: any, skinIndex: number | null): SavedLayout {
+export function snapshot(state: any, skinIndex: number | null, skinKey: string | null): SavedLayout {
   const gen = state.windows.genWindows;
   const pick = <T>(fn: (w: any) => T) =>
-    Object.fromEntries(WINDOW_IDS.map((id) => [id, fn(gen[id])])) as Record<WindowId, T>;
+    Object.fromEntries(WINDOW_IDS.filter((id) => gen[id]).map((id) => [id, fn(gen[id])])) as Record<WindowId, T>;
   return {
     positions: pick((w) => ({ x: w.position.x, y: w.position.y })),
     open: pick((w) => !!w.open),
     shade: pick((w) => !!w.shade),
     playlistSize: gen.playlist.size,
+    milkdropSize: gen.milkdrop?.size,
     doubled: state.display.doubled,
     volume: state.media.volume,
     balance: state.media.balance,
@@ -47,6 +52,7 @@ export function snapshot(state: any, skinIndex: number | null): SavedLayout {
     timeMode: state.media.timeMode,
     visualizerStyle: state.display.visualizerStyle,
     skinIndex,
+    skinKey,
   };
 }
 
@@ -70,6 +76,12 @@ export function toWindowLayout(saved: SavedLayout) {
       ...entry("playlist"),
       size: { extraWidth: saved.playlistSize[0], extraHeight: saved.playlistSize[1] },
     },
+    milkdrop: saved.positions.milkdrop
+      ? {
+          ...entry("milkdrop"),
+          size: { extraWidth: saved.milkdropSize?.[0] ?? 7, extraHeight: saved.milkdropSize?.[1] ?? 12 },
+        }
+      : { position: { left: 275, top: 0 }, size: { extraWidth: 7, extraHeight: 12 }, closed: true },
   };
 }
 

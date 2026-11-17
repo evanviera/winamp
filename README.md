@@ -63,8 +63,9 @@ the **Skins** menu in the macOS menu bar. Bundled skins:
 
 | Group | Skins |
 | --- | --- |
-| Winamp defaults | Winamp 2.91 base (built in), Winamp 2.x Early Classic, Winamp3 Default, Winamp 5 Modern, Winamp 5.5 Bento (Classic ports of the 3/5 defaults) |
-| Classics | Mac OS X Aqua, Zelda Amp, Nucleo AlienMind, Pioneer Wood, Blue Hi-Fi, Expensive Hi-Fi, KGP NeoClassic |
+| Winamp defaults | Winamp 2.91 base (built in), Winamp 2.x Early Classic, Winamp Classic (Amber), Winamp3 Default, Winamp 5 Modern, Winamp 5.5 Bento (Classic ports of the 3/5 defaults) |
+| Classics | Nucleo N-Log v2G, Nucleo AlienMind, TopazAmp, Vizor, Mac OS X Aqua, KGP NeoClassic, Zelda Amp, Axon, ElectroMagnetic Amp, Neon Orange, Purple Glow, Plasma, GooAmp, Paper-Amp, Blue Jeans, CyberJeans |
+| Hi-Fi | Pioneer Wood, Blue Hi-Fi, Expensive Hi-Fi, Aluminum Alloy |
 
 Sources and authors are in [public/skins/CREDITS.md](public/skins/CREDITS.md).
 
@@ -79,6 +80,25 @@ Your last skin, window layout, volume and EQ are restored at launch.
 Winamp 3/5 "Modern" (`.wal`) skins are a different XML/MAKI format that Webamp
 does not render, so the Winamp 3, 5 and Bento looks are included as their
 community Classic ports.
+
+## MilkDrop
+
+**Visualization → MilkDrop** (⇧⌘K) opens Webamp's MilkDrop window. It runs
+[Butterchurn](https://github.com/jberg/butterchurn), a WebGL port of MilkDrop 2,
+with the full butterchurn-presets collection (about 500 presets). Presets change
+every 15 seconds. Press **L** in the window (or **Visualization → Preset List…**)
+to pick one. **MilkDrop on Desktop** puts it behind the Winamp windows, covering
+the screen; right-click it to switch back.
+
+**Geiss Presets Only** keeps MilkDrop on the 93 presets written or co-written by
+Ryan Geiss, who wrote both MilkDrop and the original Geiss plugin. The Geiss and
+Geiss 2 plugins themselves can't run here: they are closed-source Windows DLLs
+built for Winamp's plugin interface and DirectDraw.
+
+MilkDrop and the main-window visualizer analyse the same audio as the equalizer.
+The native engine streams it to the overlay, where an AudioWorklet feeds it into
+a silent Web Audio graph (`src/audioFeed.ts`). With the native engine off, a
+synthesized signal drives them while music plays.
 
 ## Equalizer and visualizer
 
@@ -97,7 +117,7 @@ shape the sound, and the visualizer shows the music that is playing:
 - The engine follows output-device changes (for example AirPods connecting) and
   YouTube helper restarts. Microphones on headsets are never opened.
 - Turn off **Window → Real Equalizer and Visualizer** to go back to plain
-  playback with a simulated visualizer.
+  playback with a simulated visualizer (and simulated MilkDrop input).
 
 On Windows (WebView2) the adapter uses a Web Audio graph inside the page
 instead. That path is untested.

@@ -7,7 +7,9 @@ import { invoke } from "@tauri-apps/api/core";
  */
 export function trackHitRegions() {
   let last = "";
-  const selector = "#webamp .window, #webamp-context-menu ul";
+  // MilkDrop's desktop mode fills the screen behind the Winamp windows, so it
+  // takes the whole overlay (right-click it to leave desktop mode).
+  const selector = "#webamp .window, #webamp-context-menu ul, .webamp-desktop";
 
   const frame = () => {
     const rects: number[][] = [];

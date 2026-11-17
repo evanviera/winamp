@@ -227,36 +227,43 @@ impl Equalizer {
     }
 }
 
-/// The last few thousand output samples (mono), for the visualizer.
+/// The most recent processed output (stereo), streamed to the visualizers.
+/// Each slot packs one frame as two i16 halves so the audio thread can write
+/// it with a single atomic store.
 pub struct VisRing {
-    samples: Vec<AtomicU32>,
+    frames: Vec<AtomicU32>,
     write: AtomicUsize,
 }
 
 impl Default for VisRing {
     fn default() -> Self {
-        Self { samples: (0..4096).map(|_| AtomicU32::new(0)).collect(), write: AtomicUsize::new(0) }
+        Self { frames: (0..16_384).map(|_| AtomicU32::new(0)).collect(), write: AtomicUsize::new(0) }
     }
 }
 
 impl VisRing {
     #[inline]
-    pub fn push(&self, sample: f32) {
-        let i = self.write.fetch_add(1, Ordering::Relaxed);
-        self.samples[i % self.samples.len()].store(sample.to_bits(), Ordering::Relaxed);
+    pub fn push(&self, l: f32, r: f32) {
+        let q = |s: f32| (s.clamp(-1.0, 1.0) * 32767.0) as i16 as u16 as u32;
+        let i = self.write.load(Ordering::Relaxed);
+        self.frames[i % self.frames.len()].store(q(l) << 16 | q(r), Ordering::Relaxed);
+        self.write.store(i.wrapping_add(1), Ordering::Release);
     }
 
-    /// The most recent `out.len()` samples as unsigned bytes (128 = silence),
-    /// the format of AnalyserNode.getByteTimeDomainData.
-    pub fn latest_bytes(&self, out: &mut [u8]) {
-        let len = self.samples.len();
-        let end = self.write.load(Ordering::Relaxed);
-        let n = out.len().min(len);
-        for (k, byte) in out.iter_mut().take(n).enumerate() {
-            let idx = (end + len - n + k) % len;
-            let s = f32::from_bits(self.samples[idx].load(Ordering::Relaxed));
-            *byte = (128.0 + s.clamp(-1.0, 1.0) * 127.0).round() as u8;
+    /// Frames written since `cursor`, appended to `out` as interleaved
+    /// unsigned bytes (L, R; 128 = silence). At most `max` frames, the newest
+    /// ones. Returns the new cursor.
+    pub fn read_since(&self, cursor: usize, max: usize, out: &mut Vec<u8>) -> usize {
+        let len = self.frames.len();
+        let end = self.write.load(Ordering::Acquire);
+        let available = end.wrapping_sub(cursor).min(len / 2).min(max);
+        let byte = |h: u32| (128 + ((h as u16 as i16) >> 8)) as u8;
+        for k in end.wrapping_sub(available)..end {
+            let v = self.frames[k % len].load(Ordering::Relaxed);
+            out.push(byte(v >> 16));
+            out.push(byte(v & 0xffff));
         }
+        end
     }
 }
 
@@ -343,13 +350,25 @@ mod tests {
     }
 
     #[test]
-    fn vis_ring_reports_latest_samples() {
+    fn vis_ring_streams_new_frames() {
         let ring = VisRing::default();
-        for i in 0..5000 {
-            ring.push(if i >= 5000 - 4 { 1.0 } else { 0.0 });
+        let mut out = Vec::new();
+        let cursor = ring.read_since(0, 4096, &mut out);
+        assert!(out.is_empty());
+        ring.push(1.0, -1.0);
+        ring.push(0.0, 0.5);
+        let cursor = ring.read_since(cursor, 4096, &mut out);
+        assert_eq!(out, [255, 0, 128, 191]);
+        out.clear();
+        ring.read_since(cursor, 4096, &mut out);
+        assert!(out.is_empty());
+        // Falling far behind keeps only the newest frames.
+        for _ in 0..20_000 {
+            ring.push(0.0, 0.0);
         }
-        let mut out = [0u8; 8];
-        ring.latest_bytes(&mut out);
-        assert_eq!(out, [128, 128, 128, 128, 255, 255, 255, 255]);
+        out.clear();
+        ring.read_since(cursor, 1000, &mut out);
+        assert_eq!(out.len(), 2000);
     }
+
 }

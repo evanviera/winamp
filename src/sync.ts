@@ -166,7 +166,7 @@ export class YtmSync {
       this.syncStatus(s.playing, s.buffering);
       this.media.length = s.duration || 0;
       this.media.elapsed = s.position || 0;
-      this.media.analyser.simulate = s.playing && !s.audioGraph;
+      this.media.feed.simulate = s.playing && !s.audioGraph;
       this.media.trigger("timeupdate");
     });
   }
@@ -175,7 +175,7 @@ export class YtmSync {
     if (this.state) {
       this.state.position = s.position;
       this.state.playing = s.playing;
-      this.media.analyser.simulate = s.playing && !this.state.audioGraph;
+      this.media.feed.simulate = s.playing && !this.state.audioGraph;
     }
     this.quietly(() => {
       if (s.duration && Math.abs(s.duration - this.media.length) > 0.5) {

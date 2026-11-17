@@ -56,11 +56,13 @@ struct Settings {
     synced_from_firefox: bool,
     /// Process YouTube Music's audio through the Winamp equalizer (macOS).
     core_audio: bool,
+    /// MilkDrop only cycles through presets written by Ryan Geiss.
+    geiss_only: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { firefox_sign_in: true, synced_from_firefox: false, core_audio: true }
+        Self { firefox_sign_in: true, synced_from_firefox: false, core_audio: true, geiss_only: false }
     }
 }
 
@@ -192,6 +194,12 @@ fn skins_dir(app: &AppHandle) -> PathBuf {
         .join("Skins");
     let _ = fs::create_dir_all(&dir);
     dir
+}
+
+/// Overlay preferences kept on the Rust side (they drive menu check marks).
+#[tauri::command]
+fn vis_settings(state: tauri::State<Shared>) -> serde_json::Value {
+    serde_json::json!({ "geissOnly": state.settings.lock().unwrap().geiss_only })
 }
 
 #[tauri::command]
@@ -615,6 +623,24 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         ],
     )?;
     let skins = build_skins_menu(app)?;
+    let geiss_only = app.state::<Shared>().settings.lock().unwrap().geiss_only;
+    let vis = Submenu::with_items(
+        app,
+        "Visualization",
+        true,
+        &[
+            &MenuItem::with_id(app, "vis:milkdrop", "MilkDrop", true, Some("CmdOrCtrl+Shift+K"))?,
+            &MenuItem::with_id(app, "vis:desktop", "MilkDrop on Desktop", true, None::<&str>)?,
+            &MenuItem::with_id(app, "vis:fullscreen", "MilkDrop Full Screen", true, Some("CmdOrCtrl+Shift+F"))?,
+            &PredefinedMenuItem::separator(app)?,
+            &MenuItem::with_id(app, "vis:next", "Next Preset", true, Some("CmdOrCtrl+Shift+]"))?,
+            &MenuItem::with_id(app, "vis:previous", "Previous Preset", true, Some("CmdOrCtrl+Shift+["))?,
+            &MenuItem::with_id(app, "vis:random", "Random Preset", true, None::<&str>)?,
+            &MenuItem::with_id(app, "vis:list", "Preset List…", true, None::<&str>)?,
+            &PredefinedMenuItem::separator(app)?,
+            &CheckMenuItem::with_id(app, "vis:geiss", "Geiss Presets Only", true, geiss_only, None::<&str>)?,
+        ],
+    )?;
     let window = Submenu::with_items(
         app,
         "Window",
@@ -657,7 +683,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
             &MenuItem::with_id(app, "acct:signout", "Sign Out of YouTube Music", true, None::<&str>)?,
         ],
     )?;
-    Menu::with_items(app, &[&app_menu, &edit, &playback, &skins, &account, &window])
+    Menu::with_items(app, &[&app_menu, &edit, &playback, &skins, &vis, &account, &window])
 }
 
 #[derive(serde::Deserialize)]
@@ -726,6 +752,14 @@ fn handle_menu(app: &AppHandle, id: &str) {
                 let _ = app.set_menu(menu);
             }
         }
+        "vis:geiss" => {
+            update_settings(app, |s| s.geiss_only = !s.geiss_only);
+            let on = app.state::<Shared>().settings.lock().unwrap().geiss_only;
+            let _ = app.emit_to("main", "menu", if on { "vis:geiss:on" } else { "vis:geiss:off" });
+            if let Ok(menu) = build_menu(app) {
+                let _ = app.set_menu(menu);
+            }
+        }
         "acct:usefirefox" => {
             update_settings(app, |s| s.firefox_sign_in = !s.firefox_sign_in);
             if let Ok(menu) = build_menu(app) {
@@ -754,6 +788,7 @@ pub fn run() {
             ytm_state,
             ytm_vis,
             ytm_command,
+            vis_settings,
             toggle_library,
             set_hit_regions,
             set_pointer_captured,

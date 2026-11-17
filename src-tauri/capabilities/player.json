@@ -6,6 +6,7 @@
   "permissions": [
     "core:default",
     "allow-ytm-command",
+    "allow-vis-settings",
     "allow-toggle-library",
     "allow-set-hit-regions",
     "allow-set-pointer-captured",

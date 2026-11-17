@@ -8,7 +8,7 @@
 //! stalls or stays silent while music should be playing, which is what
 //! happens without the "System Audio Recording" permission.
 //!
-//! The visualizer thread streams the processed waveform to the overlay.
+//! The visualizer thread streams the processed audio to the overlay.
 
 pub mod dsp;
 #[cfg(target_os = "macos")]
@@ -41,6 +41,8 @@ pub struct Audio {
     playing: AtomicBool,
     volume: AtomicU32,
     muted: AtomicBool,
+    /// Sample rate of the running engine, for the visualizer stream.
+    sample_rate: AtomicU32,
     status: Mutex<Status>,
     #[cfg(target_os = "macos")]
     stats: Arc<coreaudio::Stats>,
@@ -58,6 +60,7 @@ impl Audio {
             playing: AtomicBool::new(false),
             volume: AtomicU32::new(100),
             muted: AtomicBool::new(false),
+            sample_rate: AtomicU32::new(48_000),
             status: Mutex::new(Status::Waiting),
             #[cfg(target_os = "macos")]
             stats: Arc::new(coreaudio::Stats::default()),
@@ -211,6 +214,7 @@ impl Audio {
                             e.targets.len(),
                             e.sample_rate
                         );
+                        self.sample_rate.store(e.sample_rate.round() as u32, Ordering::Relaxed);
                         started_at = now;
                         callbacks_at_start = self.stats.callbacks.load(Ordering::Relaxed);
                         self.stats.last_callback_ms.store(now, Ordering::Relaxed);
@@ -278,16 +282,23 @@ impl Audio {
     #[cfg(target_os = "macos")]
     fn stream_visualizer(self: Arc<Self>, app: AppHandle) {
         use coreaudio::clock_ms;
-        let mut bytes = [0u8; 1024];
+        // Every processed frame goes to the overlay, where it feeds a real Web
+        // Audio graph that Winamp's visualizer and MilkDrop analyse. Payload:
+        // "<sample rate>:<base64 of interleaved u8 L/R>".
+        let mut cursor = 0usize;
+        let mut bytes = Vec::with_capacity(8192);
         while !self.shutdown.load(Ordering::Relaxed) {
-            std::thread::sleep(std::time::Duration::from_millis(33));
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            bytes.clear();
+            // Always advance, so a pause never replays stale audio.
+            cursor = self.vis.read_since(cursor, 4096, &mut bytes);
             let fresh = clock_ms().saturating_sub(self.stats.last_callback_ms.load(Ordering::Relaxed)) < 300;
             let active = *self.status.lock().unwrap() == Status::Active;
-            if !(active && fresh && self.playing.load(Ordering::Relaxed)) {
+            if bytes.is_empty() || !(active && fresh && self.playing.load(Ordering::Relaxed)) {
                 continue;
             }
-            self.vis.latest_bytes(&mut bytes);
-            let _ = app.emit_to("main", "ytm-vis", base64(&bytes));
+            let rate = self.sample_rate.load(Ordering::Relaxed);
+            let _ = app.emit_to("main", "ytm-pcm", format!("{rate}:{}", base64(&bytes)));
         }
     }
 }

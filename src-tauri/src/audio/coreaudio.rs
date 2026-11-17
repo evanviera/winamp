@@ -318,7 +318,7 @@ unsafe extern "C" fn io_proc(
             dst[i * out_ch] = l;
             dst[i * out_ch + 1] = r;
         }
-        ctx.vis.push((l + r) * 0.5);
+        ctx.vis.push(l, r);
     }
     ctx.stats.peak.store(peak.to_bits(), Ordering::Relaxed);
     if peak > 1e-5 {

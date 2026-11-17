@@ -5,6 +5,7 @@ import { YtmMedia, sendCommand } from "./ytmMedia";
 import { YtmSync, guardMiddleware, type FullState, type TimeState } from "./sync";
 import { trackHitRegions } from "./overlay";
 import { loadSkinList, type SkinEntry } from "./skins";
+import { MilkdropControl, butterchurnOptions } from "./milkdrop";
 import {
   clearSkinData,
   loadLayout,
@@ -37,12 +38,22 @@ const debugLog = (...parts: unknown[]) =>
 if (import.meta.env.DEV) {
   window.addEventListener("error", (e) => debugLog("error:", e.message, e.filename, e.lineno));
   window.addEventListener("unhandledrejection", (e) => debugLog("rejection:", String(e.reason)));
+  for (const level of ["error", "warn"] as const) {
+    const original = console[level].bind(console);
+    console[level] = (...args: unknown[]) => {
+      original(...args);
+      debugLog(`console.${level}:`, ...args.map((a) => (a instanceof Error ? `${a.message}\n${a.stack}` : a)));
+    };
+  }
 }
 
 async function boot() {
   const saved = loadLayout();
   let skins: SkinEntry[] = await loadSkinList();
-  let skinIndex: number | null = saved?.skinIndex ?? null;
+  let skinIndex: number | null = saved?.skinKey
+    ? skins.findIndex((s) => s.key === saved.skinKey)
+    : saved?.skinIndex ?? null;
+  if (skinIndex === -1) skinIndex = null;
 
   // Remember which listed skin the user picks from Webamp's own Skins menu.
   const nativeFetch = window.fetch.bind(window);
@@ -62,9 +73,14 @@ async function boot() {
     return next(action);
   };
 
+  const milkdrop = new MilkdropControl();
+  const visSettings = await invoke<{ geissOnly: boolean }>("vis_settings").catch(() => ({ geissOnly: false }));
+  milkdrop.geissOnly = visSettings.geissOnly;
+
   const webamp = new Webamp({
     __customMediaClass: YtmMedia as any,
-    __customMiddlewares: [guardMiddleware as any, skinMiddleware as any],
+    __customMiddlewares: [guardMiddleware as any, skinMiddleware as any, milkdrop.middleware as any],
+    __butterchurnOptions: butterchurnOptions(saved?.open?.milkdrop ?? false),
     availableSkins: skins.map(({ url, name }) => ({ url, name })),
     windowLayout: saved
       ? toWindowLayout(saved)
@@ -72,6 +88,7 @@ async function boot() {
           main: { position: { top: 0, left: 0 } },
           equalizer: { position: { top: 116, left: 0 } },
           playlist: { position: { top: 232, left: 0 }, size: { extraHeight: 4, extraWidth: 0 } },
+          milkdrop: { position: { top: 0, left: 275 }, size: { extraHeight: 12, extraWidth: 7 }, closed: true },
         },
     enableDoubleSizeMode: saved?.doubled ?? window.screen.width >= 1800,
     enableHotkeys: true,
@@ -136,7 +153,12 @@ async function boot() {
     const h = store.getState().display.doubled ? 232 : 116;
     store.dispatch({
       type: "UPDATE_WINDOW_POSITIONS",
-      positions: { main: { x: 40, y: 40 }, equalizer: { x: 40, y: 40 + h }, playlist: { x: 40, y: 40 + 2 * h } },
+      positions: {
+        main: { x: 40, y: 40 },
+        equalizer: { x: 40, y: 40 + h },
+        playlist: { x: 40, y: 40 + 2 * h },
+        milkdrop: { x: 40 + (h / 116) * 275, y: 40 },
+      },
       absolute: true,
     });
     showLibrary();
@@ -150,7 +172,7 @@ async function boot() {
   store.subscribe(() => {
     clearTimeout(saveTimer);
     saveTimer = window.setTimeout(() => {
-      const snap = snapshot(store.getState(), skinIndex);
+      const snap = snapshot(store.getState(), skinIndex, skinIndex != null ? skins[skinIndex]?.key ?? null : null);
       const json = JSON.stringify(snap);
       if (json !== lastSaved) {
         lastSaved = json;
@@ -161,11 +183,14 @@ async function boot() {
 
   // --- YouTube Music → Webamp -------------------------------------------------
   await listen<FullState | TimeState>("ytm-state", (e) => sync.apply(e.payload));
+  // Audio for the visualizers: the native engine's stream (macOS), or
+  // snapshots from the in-page Web Audio graph (Chromium webviews).
+  await listen<string>("ytm-pcm", (e) => media.feed.pushNative(e.payload));
   await listen<string>("ytm-vis", (e) => {
     const bin = atob(e.payload);
     const bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    media.analyser.push(bytes);
+    media.feed.pushSnapshot(bytes);
   });
   sendCommand("refresh");
 
@@ -202,6 +227,31 @@ async function boot() {
       skinIndex = current ? skins.findIndex((s) => s.key === current) : null;
       if (skinIndex === -1) skinIndex = null;
       store.dispatch({ type: "SET_AVAILABLE_SKINS", skins: skins.map(({ url, name }) => ({ url, name })) });
+    } else if (id === "vis:milkdrop") {
+      store.dispatch({ type: "TOGGLE_WINDOW", windowId: "milkdrop" });
+    } else if (id === "vis:desktop" || id === "vis:fullscreen") {
+      const md = store.getState().milkdrop;
+      if (!store.getState().windows.genWindows.milkdrop?.open) {
+        store.dispatch({ type: "TOGGLE_WINDOW", windowId: "milkdrop" });
+      }
+      if (id === "vis:desktop") {
+        store.dispatch({ type: "SET_MILKDROP_DESKTOP", enabled: md.display !== "DESKTOP" });
+      } else {
+        store.dispatch({ type: "SET_MILKDROP_FULLSCREEN", enabled: md.display !== "FULLSCREEN" });
+      }
+    } else if (id === "vis:next") {
+      milkdrop.next();
+    } else if (id === "vis:previous") {
+      milkdrop.previous();
+    } else if (id === "vis:random") {
+      milkdrop.random();
+    } else if (id === "vis:list") {
+      if (!store.getState().windows.genWindows.milkdrop?.open) {
+        store.dispatch({ type: "TOGGLE_WINDOW", windowId: "milkdrop" });
+      }
+      if (!store.getState().milkdrop.overlay) store.dispatch({ type: "TOGGLE_PRESET_OVERLAY" });
+    } else if (id === "vis:geiss:on" || id === "vis:geiss:off") {
+      milkdrop.setGeissOnly(id === "vis:geiss:on");
     } else if (id === "win:double") {
       // Same path as Webamp's Ctrl+D hotkey, which keeps docked windows together.
       const ev = new KeyboardEvent("keydown", { key: "d", ctrlKey: true, bubbles: true });
