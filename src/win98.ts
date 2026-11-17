@@ -99,6 +99,19 @@ export function openDialog(title: string, width: number, height: number): Dialog
       const target = root.querySelector<HTMLButtonElement>(`button[data-access-key="${key}"]:not(:disabled)`);
       if (target) {
         e.preventDefault();
+        // On a Mac, Option+letter also types a character (or starts an
+        // accent) in a focused text box. Taking the focus away before the
+        // text system acts prevents that; it comes back right after.
+        const field = document.activeElement;
+        if (field instanceof HTMLInputElement && root.contains(field)) {
+          const { value, selectionStart, selectionEnd } = field;
+          field.blur();
+          setTimeout(() => {
+            if (field.value !== value) field.value = value;
+            field.focus();
+            field.setSelectionRange(selectionStart, selectionEnd);
+          }, 30);
+        }
         target.click();
       }
     }
@@ -284,4 +297,119 @@ export function listView<T>(
     selected: () => rows[index] ?? null,
     focus: () => root.focus(),
   };
+}
+
+export interface DropDown {
+  root: HTMLDivElement;
+  value: string;
+}
+
+/**
+ * A drop-down list box (a native <select> would open a macOS menu). Click
+ * or Alt+Down opens it; Up/Down, Home/End and type-ahead change it directly.
+ */
+export function dropDown(
+  options: [string, string][],
+  value: string,
+  onChange: (value: string, byMouse: boolean) => void,
+): DropDown {
+  const root = el("div", "w98-select w98-dropdown");
+  root.tabIndex = 0;
+  root.setAttribute("role", "combobox");
+  root.setAttribute("aria-expanded", "false");
+  const label = el("span");
+  root.append(label);
+  let popup: HTMLDivElement | null = null;
+  let index = Math.max(0, options.findIndex(([v]) => v === value));
+
+  const api: DropDown = { root, value: options[index][0] };
+  const set = (i: number, notify = true, byMouse = false) => {
+    i = Math.max(0, Math.min(options.length - 1, i));
+    const changed = i !== index;
+    index = i;
+    api.value = options[i][0];
+    label.textContent = options[i][1];
+    if (changed && notify) onChange(api.value, byMouse);
+  };
+  set(index, false);
+
+  const close = () => {
+    popup?.remove();
+    popup = null;
+    root.setAttribute("aria-expanded", "false");
+    document.removeEventListener("pointerdown", outside, true);
+  };
+  const outside = (e: Event) => {
+    if (!root.contains(e.target as Node) && !popup?.contains(e.target as Node)) close();
+  };
+  const open = () => {
+    if (popup) return close();
+    const r = root.getBoundingClientRect();
+    popup = el("div", "w98-dropdown-list");
+    popup.setAttribute("role", "listbox");
+    popup.style.left = `${r.left}px`;
+    popup.style.top = `${r.bottom}px`;
+    popup.style.minWidth = `${r.width}px`;
+    options.forEach(([, text], i) => {
+      const item = el("div", "w98-dropdown-item" + (i === index ? " w98-selected" : ""), text);
+      item.setAttribute("role", "option");
+      item.addEventListener("pointerenter", () => {
+        popup?.querySelectorAll(".w98-dropdown-item").forEach((n, k) => n.classList.toggle("w98-selected", k === i));
+      });
+      item.addEventListener("pointerup", () => {
+        set(i, true, true);
+        close();
+        root.focus();
+      });
+      popup!.append(item);
+    });
+    // Inside the dialog, so it is part of the dialog's clickable area.
+    (root.closest(".w98-window") ?? document.body).append(popup);
+    const host = popup.offsetParent?.getBoundingClientRect();
+    if (host) {
+      popup.style.left = `${r.left - host.left}px`;
+      popup.style.top = `${r.bottom - host.top}px`;
+    }
+    root.setAttribute("aria-expanded", "true");
+    document.addEventListener("pointerdown", outside, true);
+  };
+
+  root.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    root.focus();
+    open();
+  });
+  root.addEventListener("keydown", (e) => {
+    if ((e.altKey && e.key === "ArrowDown") || e.key === "F4") {
+      e.preventDefault();
+      open();
+    } else if (e.key === "ArrowDown" || e.key === "ArrowRight") {
+      e.preventDefault();
+      set(index + 1);
+    } else if (e.key === "ArrowUp" || e.key === "ArrowLeft") {
+      e.preventDefault();
+      set(index - 1);
+    } else if (e.key === "Home" || e.key === "End") {
+      e.preventDefault();
+      set(e.key === "Home" ? 0 : options.length - 1);
+    } else if (e.key === "Escape" && popup) {
+      e.preventDefault();
+      e.stopPropagation();
+      close();
+    } else if (e.key.length === 1 && /\S/.test(e.key) && !e.metaKey && !e.ctrlKey) {
+      e.preventDefault();
+      const key = e.key.toLowerCase();
+      for (let k = 1; k <= options.length; k++) {
+        const j = (index + k) % options.length;
+        if (options[j][1].toLowerCase().startsWith(key)) {
+          set(j);
+          break;
+        }
+      }
+    }
+  });
+  root.addEventListener("blur", () => setTimeout(() => {
+    if (popup && !popup.contains(document.activeElement)) close();
+  }, 0));
+  return api;
 }

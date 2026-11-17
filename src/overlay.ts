@@ -9,7 +9,7 @@ export function trackHitRegions() {
   let last = "";
   // MilkDrop's desktop mode fills the screen behind the Winamp windows, so it
   // takes the whole overlay (right-click it to leave desktop mode).
-  const selector = "#webamp .window, #webamp-context-menu ul, .webamp-desktop, .w98-window";
+  const selector = "#webamp .window, #webamp-context-menu ul, .webamp-desktop, .w98-window, .w98-dropdown-list";
 
   const frame = () => {
     const rects: number[][] = [];

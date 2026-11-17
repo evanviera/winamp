@@ -657,6 +657,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         true,
         &[
             &MenuItem::with_id(app, "playlist:load", "Load Playlist…", true, Some("CmdOrCtrl+O"))?,
+            &MenuItem::with_id(app, "playlist:jump", "Jump to File…", true, Some("CmdOrCtrl+J"))?,
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, "pb:previous", "Previous", true, None::<&str>)?,
             &MenuItem::with_id(app, "pb:play", "Play", true, None::<&str>)?,

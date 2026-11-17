@@ -37,9 +37,14 @@ sign in, search and pick music.
   Double-click one (or press Enter) to replace the playlist with it and play.
   **Add Bookmark** (Alt+B) puts it in the **Bookmarks** menu for one-click play,
   like Winamp 2's bookmarks.
+- **Jump to file** (J, or ⌘J) searches all of YouTube Music as you type:
+  songs, albums, artists, playlists and videos, with a **Show** list to narrow
+  it, or "Current playlist" to search the Winamp playlist like the original.
+  Enter plays the selection (an artist plays as their radio mix); Shift+Enter
+  (**Enqueue**) adds a song to the queue.
 - **Eject, Play with an empty playlist, and the playlist's ADD button** open
   the Media Library. Dropping a YouTube or YouTube Music link onto Winamp opens it there.
-- **Library data** (playlists, albums) comes from YouTube Music's own internal
+- **Library data and search** come from YouTube Music's own internal
   API, called by the adapter inside the signed-in page (`requests` in
   `ytm-bridge.js`). Playing a playlist goes through YouTube Music's player, so its
   queue stays the source of truth. These endpoints are undocumented, so a YouTube

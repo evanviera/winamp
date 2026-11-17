@@ -431,6 +431,128 @@
     return items;
   }
 
+  // --- Search -----------------------------------------------------------------
+
+  // Result filters, as YouTube Music's search page encodes them.
+  const SEARCH_FILTERS = {
+    songs: "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D",
+    videos: "EgWKAQIQAWoKEAkQBRAKEAMQBA%3D%3D",
+    albums: "EgWKAQIYAWoKEAkQBRAKEAMQBA%3D%3D",
+    artists: "EgWKAQIgAWoKEAkQBRAKEAMQBA%3D%3D",
+    playlists: "EgeKAQQoAEABagoQCRAFEAoQAxAE",
+  };
+  const SHELF_TYPES = {
+    songs: "Song", videos: "Video", albums: "Album", artists: "Artist",
+    "community playlists": "Playlist", "featured playlists": "Playlist", playlists: "Playlist",
+    episodes: "Episode", podcasts: "Podcast", profiles: "Profile",
+  };
+  const ITEM_TYPES = ["Song", "Video", "Album", "Single", "EP", "Artist", "Playlist", "Episode", "Podcast", "Profile"];
+  const DURATION = /^\d{1,2}:\d{2}(:\d{2})?$/;
+
+  // "Song • Artist • Album • 3:45" (the type word only appears in mixed results).
+  function describe(metaText, shelfType) {
+    // Statistics ("2.4M plays", "1.2M monthly audience") are not artists.
+    const STAT = /\b(plays?|views?|subscribers?|monthly audience|listeners?|songs?|tracks?)$/i;
+    let parts = metaText.split(" • ").map((p) => p.trim()).filter((p) => p && !STAT.test(p));
+    let type = shelfType || null;
+    if (parts.length && ITEM_TYPES.includes(parts[0])) {
+      type = shelfType === "Album" || !shelfType ? parts[0] : shelfType;
+      parts = parts.slice(1);
+    }
+    const at = parts.findIndex((p) => DURATION.test(p));
+    const length = at >= 0 ? parts.splice(at, 1)[0] : "";
+    return { type, artist: parts[0] || "", detail: parts.slice(1).join(" • "), length };
+  }
+
+  function searchItem(r, shelfType) {
+    const cols = (r.flexColumns || []).map((c) => textOf(c.musicResponsiveListItemFlexColumnRenderer?.text));
+    const title = cols[0];
+    if (!title) return null;
+    // Column 2 is "Song • Artist • Album • 3:45"; later columns hold play counts.
+    const meta = describe(cols.slice(1).find(Boolean) || "", shelfType);
+    if (!meta.length) {
+      const fixed = (r.fixedColumns || []).map((c) => textOf(c.musicResponsiveListItemFixedColumnRenderer?.text));
+      meta.length = fixed.find((t) => DURATION.test(t)) || "";
+    }
+    const browseId = r.navigationEndpoint?.browseEndpoint?.browseId || null;
+    const videoId = r.playlistItemData?.videoId || findFirst(r.overlay, "watchEndpoint")?.videoId || null;
+    const playlistId =
+      findFirst(r, "watchPlaylistEndpoint")?.playlistId ||
+      (browseId && browseId.startsWith("VL") ? browseId.slice(2) : null);
+    if (!meta.type) meta.type = typeFromIds(videoId, browseId, playlistId);
+    return { title, ...meta, videoId, playlistId, browseId };
+  }
+
+  // When a result does not say what it is, its ids do.
+  function typeFromIds(videoId, browseId, playlistId) {
+    if (videoId) return "Song";
+    if (browseId?.startsWith("UC")) return "Artist";
+    if (browseId?.startsWith("MPRE")) return "Album";
+    if (playlistId || browseId?.startsWith("VL")) return "Playlist";
+    return null;
+  }
+
+  // The "Top result" card at the start of a mixed search.
+  function topResult(card) {
+    const title = textOf(card.title);
+    const run = card.title?.runs?.[0]?.navigationEndpoint || {};
+    const meta = describe(textOf(card.subtitle), null);
+    const browseId = run.browseEndpoint?.browseId || null;
+    const videoId = run.watchEndpoint?.videoId || null;
+    const playlistId =
+      run.watchPlaylistEndpoint?.playlistId ||
+      findFirst(card.thumbnailOverlay, "watchPlaylistEndpoint")?.playlistId ||
+      (browseId && browseId.startsWith("VL") ? browseId.slice(2) : null);
+    if (!title || !(videoId || playlistId || browseId)) return null;
+    if (!meta.type) meta.type = typeFromIds(videoId, browseId, playlistId);
+    return { title, ...meta, videoId, playlistId, browseId };
+  }
+
+  const playable = (item) =>
+    item && item.type !== "Profile" && item.type !== "Podcast" &&
+    (item.videoId || item.playlistId || (item.type === "Artist" && item.browseId));
+
+  async function search({ query, filter }) {
+    query = String(query || "").trim();
+    if (!query) return [];
+    const params = SEARCH_FILTERS[filter];
+    const json = await innertube("search", params ? { query, params } : { query });
+    // Sections of the first tab, in page order: the top-result card (with a
+    // few songs), titled shelves, and one-item sections after "More results".
+    const sections = findFirst(json, "sectionListRenderer")?.contents || [];
+    const fallbackType = params ? SHELF_TYPES[filter] : null;
+    const items = [];
+    for (const section of sections) {
+      if (section.musicCardShelfRenderer) {
+        const card = section.musicCardShelfRenderer;
+        items.push(topResult(card));
+        for (const r of findAll(card.contents, "musicResponsiveListItemRenderer")) items.push(searchItem(r, null));
+      } else if (section.musicShelfRenderer) {
+        const shelf = section.musicShelfRenderer;
+        const shelfType = SHELF_TYPES[textOf(shelf.title).toLowerCase()] || fallbackType;
+        for (const r of findAll(shelf.contents, "musicResponsiveListItemRenderer")) items.push(searchItem(r, shelfType));
+      } else {
+        for (const r of findAll(section, "musicResponsiveListItemRenderer")) items.push(searchItem(r, fallbackType));
+      }
+    }
+    const seen = new Set();
+    return items.filter(playable).filter((i) => {
+      const key = i.videoId || i.playlistId || i.browseId;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }
+
+  // An artist plays as their radio (or shuffle) mix from the artist page.
+  async function artistMix({ browseId }) {
+    const json = await innertube("browse", { browseId });
+    const mixes = findAll(json, "watchPlaylistEndpoint").filter((e) => e.playlistId);
+    const radio = mixes.find((e) => /^RD/.test(e.playlistId)) || mixes[0];
+    if (!radio) throw new Error("No radio for this artist.");
+    return { playlistId: radio.playlistId, params: radio.params || null };
+  }
+
   const requests = {
     async library() {
       if (!cfg("LOGGED_IN")) return { signedIn: false, playlists: [], albums: [] };
@@ -440,6 +562,9 @@
       ]);
       return { signedIn: true, playlists, albums };
     },
+    search,
+    artistMix,
+    enqueue,
   };
 
   async function request({ id, kind, args }) {
@@ -452,25 +577,72 @@
     }
   }
 
-  // Start a playlist, album or mix in YouTube Music's own player, so its queue
-  // (mirrored into the Winamp playlist) stays the source of truth.
-  function playPlaylist({ playlistId, videoId }) {
-    if (!playlistId) return;
-    const endpoint = { watchEndpoint: { playlistId, ...(videoId ? { videoId } : {}) } };
-    const app = $("ytmusic-app");
-    const started = () => new URL(location.href).searchParams.get("list") === playlistId;
+  // Start a song, playlist, album or mix in YouTube Music's own player, so its
+  // queue (mirrored into the Winamp playlist) stays the source of truth.
+  function playPlaylist({ playlistId, videoId, params }) {
+    if (!playlistId && !videoId) return;
+    const endpoint = {
+      watchEndpoint: {
+        ...(videoId ? { videoId } : {}),
+        ...(playlistId ? { playlistId } : {}),
+        ...(params ? { params } : {}),
+      },
+    };
+    const params0 = new URL(location.href).searchParams;
+    const before = `${params0.get("v")}|${params0.get("list")}`;
+    const started = () => {
+      const p = new URL(location.href).searchParams;
+      if (playlistId) return p.get("list") === playlistId;
+      return p.get("v") === videoId || `${p.get("v")}|${p.get("list")}` !== before;
+    };
     try {
-      app?.dispatchEvent(new CustomEvent("yt-navigate", { bubbles: true, composed: true, detail: { endpoint } }));
+      $("ytmusic-app")?.dispatchEvent(
+        new CustomEvent("yt-navigate", { bubbles: true, composed: true, detail: { endpoint } }),
+      );
     } catch {}
     // If the in-app navigation did not take, load the watch page directly.
     setTimeout(() => {
       if (!started()) {
         const u = new URL("/watch", location.origin);
         if (videoId) u.searchParams.set("v", videoId);
-        u.searchParams.set("list", playlistId);
+        if (playlistId) u.searchParams.set("list", playlistId);
         location.assign(u.toString());
       }
     }, 2500);
+  }
+
+  // Add a song to the end of YouTube Music's queue, as its "Add to queue"
+  // menu item does: fetch the queue entry, then add it to the queue's store.
+  // Resolves to whether the queue actually grew.
+  async function enqueue({ videoId }) {
+    const queue = $("ytmusic-player-queue") || $("#queue");
+    const store = queue?.queue?.store?.store || queue?.queue?.store || queue?.store?.store || queue?.store;
+    const dispatch = (action) => (queue?.dispatch ? queue.dispatch(action) : store?.dispatch?.(action));
+    const state = () => store?.getState?.()?.queue || {};
+    if (!store?.getState) throw new Error("The YouTube Music queue is not available yet. Start playing something first.");
+    const before = queueRows().length;
+    const json = await innertube("music/get_queue", {
+      videoIds: [videoId],
+      queueContextParams: state().queueContextParams,
+      queueInsertPosition: "INSERT_AT_END",
+    });
+    const items = (json.queueDatas || []).map((d) => d?.content).filter(Boolean);
+    if (!items.length) throw new Error("YouTube Music returned nothing to add.");
+    dispatch({
+      type: "ADD_ITEMS",
+      payload: {
+        nextQueueItemId: state().nextQueueItemId,
+        index: (state().items || []).length,
+        items,
+        shuffleEnabled: false,
+        shouldAssignIds: true,
+      },
+    });
+    for (let i = 0; i < 20; i++) {
+      await new Promise((r) => setTimeout(r, 100));
+      if (queueRows().length > before) return true;
+    }
+    return false;
   }
 
   const commands = {

@@ -55,3 +55,37 @@ export const getLibrary = () => ytmRequest<Library>("library");
 export function playPlaylist(playlistId: string) {
   sendCommand("playPlaylist", { playlistId });
 }
+
+export type SearchFilter = "all" | "songs" | "albums" | "artists" | "playlists" | "videos";
+
+export interface SearchResult {
+  title: string;
+  /** Song, Video, Album, Single, EP, Artist, Playlist or Episode. */
+  type: string | null;
+  artist: string;
+  detail: string;
+  length: string;
+  videoId: string | null;
+  playlistId: string | null;
+  browseId: string | null;
+}
+
+export const search = (query: string, filter: SearchFilter) =>
+  ytmRequest<SearchResult[]>("search", { query, filter: filter === "all" ? null : filter });
+
+/** Play a search result the way YouTube Music would. */
+export async function playResult(r: SearchResult) {
+  if (r.type === "Artist" && r.browseId && !r.playlistId) {
+    const mix = await ytmRequest<{ playlistId: string; params: string | null }>("artistMix", { browseId: r.browseId });
+    sendCommand("playPlaylist", mix);
+  } else if (r.playlistId && r.type !== "Song" && r.type !== "Video" && r.type !== "Episode") {
+    sendCommand("playPlaylist", { playlistId: r.playlistId });
+  } else if (r.videoId) {
+    sendCommand("playPlaylist", { videoId: r.videoId });
+  } else if (r.playlistId) {
+    sendCommand("playPlaylist", { playlistId: r.playlistId });
+  }
+}
+
+/** Add a song to the end of the queue. Resolves to whether it worked. */
+export const enqueue = (videoId: string) => ytmRequest<boolean>("enqueue", { videoId });
