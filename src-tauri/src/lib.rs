@@ -831,11 +831,19 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
                 Some("CmdOrCtrl+Shift+A"),
             )?,
             &PredefinedMenuItem::separator(app)?,
-            &MenuItem::with_id(app, "pb:previous", "Previous", true, None::<&str>)?,
-            &MenuItem::with_id(app, "pb:play", "Play", true, None::<&str>)?,
-            &MenuItem::with_id(app, "pb:pause", "Pause", true, None::<&str>)?,
-            &MenuItem::with_id(app, "pb:stop", "Stop", true, None::<&str>)?,
-            &MenuItem::with_id(app, "pb:next", "Next", true, None::<&str>)?,
+            // Space also plays/pauses (in Winamp, and natively in YouTube Music).
+            // These work from any Winamp window, the library included; inside a
+            // text field, the field keeps its own ⌘-arrow editing keys.
+            &MenuItem::with_id(app, "pb:toggle", "Play/Pause", true, None::<&str>)?,
+            &MenuItem::with_id(app, "pb:stop", "Stop", true, Some("CmdOrCtrl+."))?,
+            &MenuItem::with_id(app, "pb:next", "Next Track", true, Some("CmdOrCtrl+Right"))?,
+            &MenuItem::with_id(app, "pb:previous", "Previous Track", true, Some("CmdOrCtrl+Left"))?,
+            &PredefinedMenuItem::separator(app)?,
+            &MenuItem::with_id(app, "pb:forward", "Skip Ahead 10 Seconds", true, Some("Alt+CmdOrCtrl+Right"))?,
+            &MenuItem::with_id(app, "pb:back", "Skip Back 10 Seconds", true, Some("Alt+CmdOrCtrl+Left"))?,
+            &PredefinedMenuItem::separator(app)?,
+            &MenuItem::with_id(app, "pb:volup", "Volume Up", true, Some("CmdOrCtrl+Up"))?,
+            &MenuItem::with_id(app, "pb:voldown", "Volume Down", true, Some("CmdOrCtrl+Down"))?,
         ],
     )?;
     let skins = build_skins_menu(app)?;

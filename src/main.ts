@@ -178,6 +178,24 @@ async function boot() {
 
   trackHitRegions();
 
+  // --- Hotkeys -------------------------------------------------------------------
+  // Webamp brings Winamp's own keys while a Winamp window has the keyboard:
+  // X play, C pause, V stop, Z previous, B next, ←/→ seek 5 s, ↑/↓ volume,
+  // S shuffle, R repeat. The Playback menu adds Mac-style ones (⌘←/⌘→ …).
+  const togglePlay = () => (webamp.getMediaStatus() === "PLAYING" ? webamp.pause() : webamp.play());
+  const nudgeVolume = (delta: number) => {
+    const volume = store.getState().media.volume as number;
+    webamp.setVolume(Math.max(0, Math.min(100, volume + delta)));
+  };
+  // Space plays and pauses, as in most Mac players.
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== " " || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+    const t = e.target as HTMLElement;
+    if (t.closest?.("input, textarea, select, button")) return;
+    e.preventDefault();
+    togglePlay();
+  });
+
   // --- Jump to file (J) -------------------------------------------------------
   // J, as in Winamp, while a Winamp window has the keyboard: YouTube Music's
   // own search, in the Media Library.
@@ -230,11 +248,16 @@ async function boot() {
     const id = e.payload;
     if (id.startsWith("pb:")) {
       const action = id.slice(3);
-      if (action === "play") webamp.play();
+      if (action === "toggle") togglePlay();
+      else if (action === "play") webamp.play();
       else if (action === "pause") webamp.pause();
       else if (action === "stop") webamp.stop();
       else if (action === "next") webamp.nextTrack();
       else if (action === "previous") webamp.previousTrack();
+      else if (action === "forward") webamp.seekForward(10);
+      else if (action === "back") webamp.seekBackward(10);
+      else if (action === "volup") nudgeVolume(5);
+      else if (action === "voldown") nudgeVolume(-5);
     } else if (id === "skin:base") {
       store.dispatch({ type: "LOAD_DEFAULT_SKIN" });
     } else if (id.startsWith("skin:bundled:") || id.startsWith("skin:user:")) {

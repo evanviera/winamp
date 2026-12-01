@@ -49,6 +49,12 @@ sign in, search and pick music.
   and a playlist ends when its last song does; the suggested songs also leave
   the Winamp playlist. Winamp keeps YouTube Music on your choice when a new
   playlist starts, and flipping the switch inside YouTube Music updates the menu.
+- **Hotkeys.** From the Playback menu, in any Winamp window (the library too):
+  Next Track ⌘→, Previous Track ⌘←, Stop ⌘., Skip Ahead / Back 10 seconds
+  ⌥⌘→ / ⌥⌘←, Volume Up / Down ⌘↑ / ⌘↓. Space plays and pauses. While a Winamp
+  window has the keyboard, Winamp's own keys work too: X play, C pause, V stop,
+  Z previous, B next, ← / → seek 5 seconds, ↑ / ↓ volume, S shuffle, R repeat,
+  J jump to file.
 - **Eject, Play with an empty playlist, and the playlist's ADD button** open
   the Media Library. Dropping a YouTube or YouTube Music link onto Winamp opens it there.
 - **Bookmark lookups** use YouTube Music's own internal API, called by the
