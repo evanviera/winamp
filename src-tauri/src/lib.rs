@@ -228,6 +228,14 @@ fn set_pointer_captured(state: tauri::State<'_, Shared>, captured: bool, window_
     state.window_drag.store(captured && window_drag.unwrap_or(false), Ordering::Relaxed);
 }
 
+/// Double size: zoom the whole overlay page (see src/doubleSize.ts).
+#[tauri::command]
+fn set_overlay_zoom(app: AppHandle, zoom: f64) {
+    if let Some(main) = app.get_webview_window("main") {
+        let _ = main.set_zoom(zoom.clamp(1.0, 3.0));
+    }
+}
+
 #[tauri::command]
 fn minimize_player(app: AppHandle) {
     if let Some(main) = app.get_webview_window("main") {
@@ -1092,6 +1100,7 @@ pub fn run() {
             read_user_skin,
             open_skins_folder,
             set_always_on_top,
+            set_overlay_zoom,
             debug_log,
             audio_params,
         ])

@@ -14,6 +14,7 @@ const COMMANDS: &[&str] = &[
     "read_user_skin",
     "open_skins_folder",
     "set_always_on_top",
+    "set_overlay_zoom",
     "debug_log",
     "audio_params",
 ];

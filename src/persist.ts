@@ -16,6 +16,8 @@ export interface SavedLayout {
   /** Missing in layouts saved before MilkDrop was added. */
   milkdropSize?: [number, number];
   doubled: boolean;
+  /** Overlay zoom (2 = double size). Missing in layouts from Webamp's own doubling. */
+  zoom?: number;
   volume: number;
   balance: number;
   eq: { on: boolean; sliders: Record<string, number> };
@@ -35,7 +37,7 @@ export function loadLayout(): SavedLayout | null {
   }
 }
 
-export function snapshot(state: any, skinIndex: number | null, skinKey: string | null): SavedLayout {
+export function snapshot(state: any, zoom: number, skinIndex: number | null, skinKey: string | null): SavedLayout {
   const gen = state.windows.genWindows;
   const pick = <T>(fn: (w: any) => T) =>
     Object.fromEntries(WINDOW_IDS.filter((id) => gen[id]).map((id) => [id, fn(gen[id])])) as Record<WindowId, T>;
@@ -45,7 +47,8 @@ export function snapshot(state: any, skinIndex: number | null, skinKey: string |
     shade: pick((w) => !!w.shade),
     playlistSize: gen.playlist.size,
     milkdropSize: gen.milkdrop?.size,
-    doubled: state.display.doubled,
+    doubled: zoom === 2,
+    zoom,
     volume: state.media.volume,
     balance: state.media.balance,
     eq: { on: state.equalizer.on, sliders: { ...state.equalizer.sliders } },

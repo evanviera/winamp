@@ -23,6 +23,11 @@ body {
 #webamp *:not(canvas) {
   image-rendering: pixelated;
 }
+/* The visualizer and EQ graph are pixel art too (MilkDrop is left smooth). */
+#webamp #main-window canvas,
+#webamp #equalizer-window canvas {
+  image-rendering: pixelated;
+}
 
 /* Aeomanic's playlist font (see scripts/aeomanic_font.py). Its pixels sit on
    whole CSS pixels at Webamp's 9px playlist size, so with smoothing off the

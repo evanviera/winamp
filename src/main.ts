@@ -4,6 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { YtmMedia, sendCommand } from "./ytmMedia";
 import { YtmSync, guardMiddleware, type FullState, type TimeState } from "./sync";
 import { trackHitRegions } from "./overlay";
+import { doubleSizeMiddleware, getZoom, initDoubleSize, toggleDoubleSize } from "./doubleSize";
 import { loadSkinList, type SkinEntry } from "./skins";
 import { MilkdropControl, butterchurnOptions } from "./milkdrop";
 import { bookmarkCurrent, openInLibrary } from "./ytmApi";
@@ -50,6 +51,16 @@ if (import.meta.env.DEV) {
 
 async function boot() {
   const saved = loadLayout();
+  // Double size is a 2x zoom of the whole overlay (doubleSize.ts). Layouts
+  // saved under Webamp's own doubling kept positions in screen pixels; at 2x
+  // zoom a CSS pixel is two screen pixels, so halve them.
+  const initialZoom = saved ? saved.zoom ?? (saved.doubled ? 2 : 1) : window.screen.width >= 1800 ? 2 : 1;
+  if (saved && saved.zoom == null && saved.doubled) {
+    for (const p of Object.values(saved.positions)) {
+      p.x = Math.round(p.x / 2);
+      p.y = Math.round(p.y / 2);
+    }
+  }
   let skins: SkinEntry[] = await loadSkinList();
   let skinIndex: number | null = saved?.skinKey
     ? skins.findIndex((s) => s.key === saved.skinKey)
@@ -86,7 +97,12 @@ async function boot() {
 
   const webamp = new Webamp({
     __customMediaClass: YtmMedia as any,
-    __customMiddlewares: [guardMiddleware as any, skinMiddleware as any, milkdrop.middleware as any],
+    __customMiddlewares: [
+      guardMiddleware as any,
+      doubleSizeMiddleware as any,
+      skinMiddleware as any,
+      milkdrop.middleware as any,
+    ],
     __butterchurnOptions: butterchurnOptions(saved?.open?.milkdrop ?? false),
     availableSkins: skins.map(({ url, name }) => ({ url, name })),
     windowLayout: saved
@@ -97,7 +113,8 @@ async function boot() {
           playlist: { position: { top: 232, left: 0 }, size: { extraHeight: 4, extraWidth: 0 } },
           milkdrop: { position: { top: 0, left: 275 }, size: { extraHeight: 12, extraWidth: 7 }, closed: true },
         },
-    enableDoubleSizeMode: saved?.doubled ?? window.screen.width >= 1800,
+    // Webamp always runs at 1x; double size is the overlay zoom.
+    enableDoubleSizeMode: false,
     enableHotkeys: true,
     zIndex: 10,
     handleTrackDropEvent: (e) => {
@@ -123,6 +140,8 @@ async function boot() {
   const store = (webamp as any).store;
   const media = (webamp as any).media as YtmMedia;
   const sync = new YtmSync(webamp, media);
+
+  initDoubleSize(store, initialZoom);
 
   // Restore the last skin before first paint.
   const skinData = await loadSkinData();
@@ -162,14 +181,14 @@ async function boot() {
     store.dispatch({ type: "UPDATE_WINDOW_POSITIONS", positions: saved.positions, absolute: true });
   } else {
     // First launch: classic stack in the top-left corner, library beside it.
-    const h = store.getState().display.doubled ? 232 : 116;
+    const h = 116;
     store.dispatch({
       type: "UPDATE_WINDOW_POSITIONS",
       positions: {
         main: { x: 40, y: 40 },
         equalizer: { x: 40, y: 40 + h },
         playlist: { x: 40, y: 40 + 2 * h },
-        milkdrop: { x: 40 + (h / 116) * 275, y: 40 },
+        milkdrop: { x: 40 + 275, y: 40 },
       },
       absolute: true,
     });
@@ -214,7 +233,7 @@ async function boot() {
   store.subscribe(() => {
     clearTimeout(saveTimer);
     saveTimer = window.setTimeout(() => {
-      const snap = snapshot(store.getState(), skinIndex, skinIndex != null ? skins[skinIndex]?.key ?? null : null);
+      const snap = snapshot(store.getState(), getZoom(), skinIndex, skinIndex != null ? skins[skinIndex]?.key ?? null : null);
       const json = JSON.stringify(snap);
       if (json !== lastSaved) {
         lastSaved = json;
@@ -304,10 +323,7 @@ async function boot() {
     } else if (id === "vis:geiss:on" || id === "vis:geiss:off") {
       milkdrop.setGeissOnly(id === "vis:geiss:on");
     } else if (id === "win:double") {
-      // Same path as Webamp's Ctrl+D hotkey, which keeps docked windows together.
-      const ev = new KeyboardEvent("keydown", { key: "d", ctrlKey: true, bubbles: true });
-      Object.defineProperty(ev, "keyCode", { get: () => 68 });
-      document.dispatchEvent(ev);
+      toggleDoubleSize();
     }
   });
 }

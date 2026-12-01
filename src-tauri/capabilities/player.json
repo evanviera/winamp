@@ -17,6 +17,7 @@
     "allow-read-user-skin",
     "allow-open-skins-folder",
     "allow-set-always-on-top",
+    "allow-set-overlay-zoom",
     "allow-debug-log",
     "allow-audio-params"
   ]

@@ -49,6 +49,9 @@ sign in, search and pick music.
   and a playlist ends when its last song does; the suggested songs also leave
   the Winamp playlist. Winamp keeps YouTube Music on your choice when a new
   playlist starts, and flipping the switch inside YouTube Music updates the menu.
+- **Double size** (⌘D, Ctrl+D or the clutter bar's D) zooms the whole Winamp
+  layer 2x, playlist and MilkDrop included, so every pixel stays hard-edged
+  (Webamp's own mode stretched only the main and EQ windows, softly).
 - **Hotkeys.** From the Playback menu, in any Winamp window (the library too):
   Next Track ⌘→, Previous Track ⌘←, Stop ⌘., Skip Ahead / Back 10 seconds
   ⌥⌘→ / ⌥⌘←, Volume Up / Down ⌘↑ / ⌘↓. Space plays and pauses. While a Winamp

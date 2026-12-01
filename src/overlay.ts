@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { getZoom } from "./doubleSize";
 
 /**
  * The overlay window covers the whole screen but is transparent. Tell the Rust
@@ -13,10 +14,12 @@ export function trackHitRegions() {
 
   const frame = () => {
     const rects: number[][] = [];
+    // CSS pixels → screen points (double size zooms the overlay 2x).
+    const z = getZoom();
     document.querySelectorAll(selector).forEach((el) => {
       const r = el.getBoundingClientRect();
       if (r.width > 0 && r.height > 0) {
-        rects.push([Math.floor(r.left), Math.floor(r.top), Math.ceil(r.width), Math.ceil(r.height)]);
+        rects.push([Math.floor(r.left * z), Math.floor(r.top * z), Math.ceil(r.width * z), Math.ceil(r.height * z)]);
       }
     });
     const sig = JSON.stringify(rects);
