@@ -146,6 +146,11 @@ async function boot() {
 
   await webamp.renderWhenReady(document.getElementById("app")!);
 
+  // The cached skin paints instantly, but it is a parsed snapshot: if the
+  // skin's file has changed since (an app update, or a new copy in the Skins
+  // folder), load the file again so the change shows up.
+  if (skinIndex != null && skins[skinIndex]) refreshSkinIfChanged(webamp, skins[skinIndex]);
+
   if (saved) {
     // Put windows back exactly where they were instead of re-centering.
     store.dispatch({ type: "UPDATE_WINDOW_POSITIONS", positions: saved.positions, absolute: true });
@@ -277,3 +282,26 @@ async function boot() {
 }
 
 boot().catch((e) => console.error("Winamp failed to start", e));
+
+const SKIN_FILE_KEY = "ytamp.skinFile.v1";
+
+/** Reload a listed skin from its file when the file differs from the cached one. */
+async function refreshSkinIfChanged(webamp: Webamp, skin: SkinEntry) {
+  try {
+    const bytes = await (await fetch(skin.url)).arrayBuffer();
+    const digest = await crypto.subtle.digest("SHA-256", bytes);
+    const hash = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+    const id = `${skin.key}:${hash}`;
+    let previous: string | null = null;
+    try {
+      previous = localStorage.getItem(SKIN_FILE_KEY);
+    } catch {}
+    if (previous === id) return;
+    webamp.setSkinFromUrl(skin.url);
+    try {
+      localStorage.setItem(SKIN_FILE_KEY, id);
+    } catch {}
+  } catch (e) {
+    console.warn("Could not check the skin file", e);
+  }
+}
