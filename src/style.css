@@ -16,3 +16,24 @@ body {
   position: fixed;
   inset: 0;
 }
+
+/* Classic skins are pixel art: when WebKit scales their sprites (Retina,
+   double size), keep hard pixel edges instead of smoothing them. MilkDrop's
+   canvas is left alone. */
+#webamp *:not(canvas) {
+  image-rendering: pixelated;
+}
+
+/* Aeomanic's playlist font (see scripts/aeomanic_font.py). Its pixels sit on
+   whole CSS pixels at Webamp's 9px playlist size, so with smoothing off the
+   text is as crisp as the skin's bitmaps. */
+@font-face {
+  font-family: "AeomanicPixel";
+  src: url("/fonts/aeomanic-pixel.ttf") format("truetype");
+  font-display: block;
+}
+#webamp #playlist-window[style*="AeomanicPixel"] {
+  -webkit-font-smoothing: none;
+  font-smooth: never;
+  text-rendering: optimizeSpeed;
+}

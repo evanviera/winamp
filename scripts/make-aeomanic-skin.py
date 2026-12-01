@@ -4,12 +4,13 @@ A very minimal dark classic Winamp skin: flat near-black surfaces, hairline
 tracks, a tiny 3x5 pixel font and a single periwinkle accent. Every sprite is
 drawn here from scratch; sheet layouts follow Webamp's sprite map.
 
-    python3 -m pip install pillow
+    python3 -m pip install pillow fonttools
     python3 scripts/make-aeomanic-skin.py
 """
 
 import io
 import os
+import sys
 import zipfile
 
 from PIL import Image, ImageDraw
@@ -316,18 +317,20 @@ def cbuttons_bmp():
         outline(d, x, y, w, h, ACC_DIM if pressed else LINE)
         draw(x, y, ACC if pressed else FG)
 
+    # Every icon is exactly 7px tall (rows 5-11) and centred on the button's
+    # middle column; bars run the full height of the triangles beside them.
     icons = [
-        (0, 23, lambda x, y, c: (vline(d, x + 8, y + 6, 6, c), tri_left(d, x + 9, y + 5, 7, c))),
-        (23, 23, lambda x, y, c: tri_right(d, x + 9, y + 5, 9, c)),
-        (46, 23, lambda x, y, c: (rect(d, x + 8, y + 5, 2, 8, c), rect(d, x + 13, y + 5, 2, 8, c))),
+        (0, 23, lambda x, y, c: (vline(d, x + 9, y + 5, 7, c), tri_left(d, x + 10, y + 5, 7, c))),
+        (23, 23, lambda x, y, c: tri_right(d, x + 10, y + 5, 7, c)),
+        (46, 23, lambda x, y, c: (rect(d, x + 8, y + 5, 2, 7, c), rect(d, x + 13, y + 5, 2, 7, c))),
         (69, 23, lambda x, y, c: rect(d, x + 8, y + 5, 7, 7, c)),
-        (92, 22, lambda x, y, c: (tri_right(d, x + 8, y + 5, 7, c), vline(d, x + 12, y + 6, 6, c))),
+        (92, 22, lambda x, y, c: (tri_right(d, x + 8, y + 5, 7, c), vline(d, x + 12, y + 5, 7, c))),
     ]
     for x, w, draw in icons:
         for y, pressed in ((0, False), (18, True)):
             button(x, y, w, 18, pressed, draw)
     for y, pressed in ((0, False), (16, True)):
-        button(114, y, 22, 16, pressed, lambda x, yy, c: (tri_up(d, x + 7, yy + 4, 7, c), hline(d, x + 7, yy + 10, 7, c)))
+        button(114, y, 22, 16, pressed, lambda x, yy, c: (tri_up(d, x + 7, yy + 5, 7, c), hline(d, x + 7, yy + 10, 7, c)))
     save("cbuttons.bmp", img)
 
 
@@ -648,7 +651,7 @@ def pledit_txt():
     files["pledit.txt"] = (
         "[Text]\r\n"
         f"Normal={h(DIM)}\r\nCurrent={h(FG)}\r\nNormalBG={h(BG1)}\r\nSelectedBG={h(SEL)}\r\n"
-        "Font=Arial\r\n"
+        "Font=AeomanicPixel\r\n"
     ).encode()
 
 
@@ -665,3 +668,11 @@ with zipfile.ZipFile(OUT, "w", zipfile.ZIP_DEFLATED) as z:
     for name, data in sorted(files.items()):
         z.writestr(name, data)
 print(f"wrote {os.path.normpath(OUT)} ({len(files)} files)")
+
+# The playlist font (Webamp draws playlist rows as text, not skin bitmaps).
+sys.path.insert(0, os.path.dirname(__file__))
+from aeomanic_font import build  # noqa: E402
+
+FONT = os.path.join(os.path.dirname(__file__), "..", "public", "fonts", "aeomanic-pixel.ttf")
+os.makedirs(os.path.dirname(FONT), exist_ok=True)
+print(f"wrote {os.path.normpath(FONT)} ({build(FONT)} characters)")
