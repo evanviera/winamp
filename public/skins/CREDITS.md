@@ -4,6 +4,7 @@ The `.wsz` files are the archived skin files, including their original credits a
 
 | Skin | Provenance |
 | --- | --- |
+| Aeomanic | Original to this project: a minimal dark skin drawn by `scripts/make-aeomanic-skin.py`. |
 | Winamp 2.91 Classic (`<Base Skin>`) | Nullsoft base skin, built into the [Webamp](https://github.com/captbaritone/webamp) package (MIT). |
 | Winamp 2 Early Classic | Reconstruction of the pre-2.90 Classic base from Nullsoft's Classic bitmaps, posted on the [WACUP forum](https://getwacup.com/community/index.php?topic=2810.0). |
 | Winamp Classic (Amber) | "Winamp_Classic_[CM] Amber", a colour variant of the Classic base skin. [Skin Museum](https://skins.webamp.org/skin/5c256879d7dc1434df60290f9b9c44d2/) |

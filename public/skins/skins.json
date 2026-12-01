@@ -1,4 +1,5 @@
 [
+  { "file": "aeomanic.wsz", "name": "Aeomanic", "group": "Originals" },
   { "file": "winamp-early.wsz", "name": "Winamp 2.x Early Classic", "group": "Winamp Defaults" },
   { "file": "classic-amber.wsz", "name": "Winamp Classic (Amber)", "group": "Winamp Defaults" },
   { "file": "winamp3.wsz", "name": "Winamp3 Default (Classic port)", "group": "Winamp Defaults" },
