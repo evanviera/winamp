@@ -91,6 +91,10 @@ the **Skins** menu in the macOS menu bar. Bundled skins:
 
 Sources and authors are in [public/skins/CREDITS.md](public/skins/CREDITS.md).
 
+**Skins → Pixel-Perfect Playlist Font** sets every skin's playlist in
+AeomanicPixel, the pixel font made for Aeomanic, with font smoothing off so it
+stays hard-edged. The skin's playlist colours are kept. (Aeomanic always uses it.)
+
 To add more skins:
 - Drop any classic `.wsz` (or `.zip`) skin onto a Winamp window, or
 - Put the files in the Skins folder (**Skins → Open Skins Folder**), then choose

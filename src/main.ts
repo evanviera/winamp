@@ -75,8 +75,14 @@ async function boot() {
   };
 
   const milkdrop = new MilkdropControl();
-  const visSettings = await invoke<{ geissOnly: boolean }>("vis_settings").catch(() => ({ geissOnly: false }));
+  const visSettings = await invoke<{ geissOnly: boolean; pixelFont?: boolean }>("vis_settings").catch(() => ({
+    geissOnly: false,
+    pixelFont: false,
+  }));
   milkdrop.geissOnly = visSettings.geissOnly;
+  // Skins ▸ Pixel-Perfect Playlist Font: AeomanicPixel for every skin (style.css).
+  const setPixelFont = (on: boolean) => document.documentElement.classList.toggle("pixel-font", on);
+  setPixelFont(!!visSettings.pixelFont);
 
   const webamp = new Webamp({
     __customMediaClass: YtmMedia as any,
@@ -270,6 +276,8 @@ async function boot() {
         store.dispatch({ type: "TOGGLE_WINDOW", windowId: "milkdrop" });
       }
       if (!store.getState().milkdrop.overlay) store.dispatch({ type: "TOGGLE_PRESET_OVERLAY" });
+    } else if (id === "skin:pixelfont:on" || id === "skin:pixelfont:off") {
+      setPixelFont(id === "skin:pixelfont:on");
     } else if (id === "vis:geiss:on" || id === "vis:geiss:off") {
       milkdrop.setGeissOnly(id === "vis:geiss:on");
     } else if (id === "win:double") {

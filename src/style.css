@@ -32,7 +32,15 @@ body {
   src: url("/fonts/aeomanic-pixel.ttf") format("truetype");
   font-display: block;
 }
-#webamp #playlist-window[style*="AeomanicPixel"] {
+/* Skins ▸ Pixel-Perfect Playlist Font puts it in every skin's playlist. The
+   playlist is always 9px with 0.5px letter-spacing, whatever the skin, so the
+   font lands on whole pixels there too. (!important beats Webamp's inline
+   font-family from the skin's pledit.txt.) */
+html.pixel-font #webamp #playlist-window {
+  font-family: AeomanicPixel, Arial, sans-serif !important;
+}
+#webamp #playlist-window[style*="AeomanicPixel"],
+html.pixel-font #webamp #playlist-window {
   -webkit-font-smoothing: none;
   font-smooth: never;
   text-rendering: optimizeSpeed;

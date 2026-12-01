@@ -63,6 +63,8 @@ struct Settings {
     core_audio: bool,
     /// MilkDrop only cycles through presets written by Ryan Geiss.
     geiss_only: bool,
+    /// Every skin's playlist uses the pixel-perfect AeomanicPixel font.
+    pixel_font: bool,
     /// Playlists and albums in the Bookmarks menu.
     bookmarks: Vec<Bookmark>,
     /// YouTube Music's Autoplay: keep playing similar songs after the queue ends.
@@ -98,6 +100,7 @@ impl Default for Settings {
             synced_from_firefox: false,
             core_audio: true,
             geiss_only: false,
+            pixel_font: false,
             bookmarks: Vec::new(),
             autoplay: true,
             overlay_monitor: None,
@@ -308,7 +311,8 @@ fn play_playlist(app: &AppHandle, playlist_id: &str) {
 /// Overlay preferences kept on the Rust side (they drive menu check marks).
 #[tauri::command]
 fn vis_settings(state: tauri::State<Shared>) -> serde_json::Value {
-    serde_json::json!({ "geissOnly": state.settings.lock().unwrap().geiss_only })
+    let settings = state.settings.lock().unwrap();
+    serde_json::json!({ "geissOnly": settings.geiss_only, "pixelFont": settings.pixel_font })
 }
 
 #[tauri::command]
@@ -956,6 +960,16 @@ fn build_skins_menu(app: &AppHandle) -> tauri::Result<Submenu<tauri::Wry>> {
     menu.append(&MenuItem::with_id(app, "skin:next", "Next Skin", true, Some("CmdOrCtrl+]"))?)?;
     menu.append(&MenuItem::with_id(app, "skin:previous", "Previous Skin", true, Some("CmdOrCtrl+["))?)?;
     menu.append(&PredefinedMenuItem::separator(app)?)?;
+    let pixel_font = app.state::<Shared>().settings.lock().unwrap().pixel_font;
+    menu.append(&CheckMenuItem::with_id(
+        app,
+        "skin:pixelfont",
+        "Pixel-Perfect Playlist Font",
+        true,
+        pixel_font,
+        None::<&str>,
+    )?)?;
+    menu.append(&PredefinedMenuItem::separator(app)?)?;
     menu.append(&MenuItem::with_id(app, "skin:folder", "Open Skins Folder", true, None::<&str>)?)?;
     menu.append(&MenuItem::with_id(app, "skin:reload", "Rescan Skins Folder", true, None::<&str>)?)?;
     Ok(menu)
@@ -1010,6 +1024,14 @@ fn handle_menu(app: &AppHandle, id: &str) {
             if let Some(audio) = app.try_state::<Arc<audio::Audio>>() {
                 audio.set_enabled(on);
             }
+            if let Ok(menu) = build_menu(app) {
+                let _ = app.set_menu(menu);
+            }
+        }
+        "skin:pixelfont" => {
+            update_settings(app, |s| s.pixel_font = !s.pixel_font);
+            let on = app.state::<Shared>().settings.lock().unwrap().pixel_font;
+            let _ = app.emit_to("main", "menu", if on { "skin:pixelfont:on" } else { "skin:pixelfont:off" });
             if let Ok(menu) = build_menu(app) {
                 let _ = app.set_menu(menu);
             }
