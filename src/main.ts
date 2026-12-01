@@ -6,8 +6,7 @@ import { YtmSync, guardMiddleware, type FullState, type TimeState } from "./sync
 import { trackHitRegions } from "./overlay";
 import { loadSkinList, type SkinEntry } from "./skins";
 import { MilkdropControl, butterchurnOptions } from "./milkdrop";
-import { openLoadPlaylist } from "./loadList";
-import { openJumpToFile, type PlaylistEntry } from "./jumpToFile";
+import { bookmarkCurrent, openInLibrary } from "./ytmApi";
 import {
   clearSkinData,
   loadLayout,
@@ -109,7 +108,7 @@ async function boot() {
       return null;
     },
     handleLoadListEvent: () => {
-      openLoadPlaylist();
+      openInLibrary("playlists");
       return null;
     },
     handleSaveListEvent: () => null,
@@ -169,29 +168,15 @@ async function boot() {
   trackHitRegions();
 
   // --- Jump to file (J) -------------------------------------------------------
-  const clock = (sec: number | undefined) =>
-    sec ? `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, "0")}` : "";
-  const jumpOptions = {
-    playlist: (): PlaylistEntry[] => {
-      const state = store.getState();
-      const { trackOrder } = state.playlist;
-      const tracks = state.tracks ?? {};
-      return trackOrder.map((id: number) => {
-        const t = tracks[id] ?? {};
-        return { id, title: t.title ?? t.defaultName ?? "", artist: t.artist ?? "", length: clock(t.duration) };
-      });
-    },
-    jumpTo: (id: number) => store.dispatch({ type: "PLAY_TRACK", id }),
-  };
-  const openJump = () => openJumpToFile(jumpOptions);
-  // J, as in Winamp, while a Winamp window has the keyboard.
+  // J, as in Winamp, while a Winamp window has the keyboard: YouTube Music's
+  // own search, in the Media Library.
   document.addEventListener("keydown", (e) => {
     if (e.key !== "j" && e.key !== "J") return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const t = e.target as HTMLElement;
-    if (t.closest?.("input, textarea, select, .w98-window")) return;
+    if (t.closest?.("input, textarea, select")) return;
     e.preventDefault();
-    openJump();
+    openInLibrary("search");
   });
 
   // Persist layout/settings whenever they change.
@@ -255,10 +240,8 @@ async function boot() {
       skinIndex = current ? skins.findIndex((s) => s.key === current) : null;
       if (skinIndex === -1) skinIndex = null;
       store.dispatch({ type: "SET_AVAILABLE_SKINS", skins: skins.map(({ url, name }) => ({ url, name })) });
-    } else if (id === "playlist:load") {
-      openLoadPlaylist();
-    } else if (id === "playlist:jump") {
-      openJump();
+    } else if (id === "bm:add") {
+      bookmarkCurrent();
     } else if (id === "vis:milkdrop") {
       store.dispatch({ type: "TOGGLE_WINDOW", windowId: "milkdrop" });
     } else if (id === "vis:desktop" || id === "vis:fullscreen") {
@@ -293,4 +276,4 @@ async function boot() {
   });
 }
 
-boot().catch((e) => console.error("YTAmp failed to start", e));
+boot().catch((e) => console.error("Winamp failed to start", e));

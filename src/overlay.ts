@@ -9,7 +9,7 @@ export function trackHitRegions() {
   let last = "";
   // MilkDrop's desktop mode fills the screen behind the Winamp windows, so it
   // takes the whole overlay (right-click it to leave desktop mode).
-  const selector = "#webamp .window, #webamp-context-menu ul, .webamp-desktop, .w98-window, .w98-dropdown-list";
+  const selector = "#webamp .window, #webamp-context-menu ul, .webamp-desktop";
 
   const frame = () => {
     const rects: number[][] = [];
@@ -29,9 +29,20 @@ export function trackHitRegions() {
   requestAnimationFrame(frame);
 
   // While a button is held (dragging a window or slider), keep the mouse even
-  // if the cursor briefly leaves the window's rectangle.
-  const capture = (captured: boolean) => invoke("set_pointer_captured", { captured }).catch(() => {});
-  window.addEventListener("pointerdown", () => capture(true), true);
+  // if the cursor briefly leaves the window's rectangle. A press on a title
+  // bar (Webamp marks those "draggable") may carry the windows onto another
+  // display, so the Rust side then moves the overlay to follow the cursor.
+  const capture = (captured: boolean, windowDrag = false) =>
+    invoke("set_pointer_captured", { captured, windowDrag }).catch(() => {});
+  window.addEventListener(
+    "pointerdown",
+    (e) => {
+      const target = e.target as Element | null;
+      const windowDrag = !!target?.classList?.contains("draggable") && !!target.closest("#webamp");
+      capture(true, windowDrag);
+    },
+    true,
+  );
   window.addEventListener("pointerup", () => capture(false), true);
   window.addEventListener("pointercancel", () => capture(false), true);
   window.addEventListener("blur", () => {

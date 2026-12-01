@@ -1,11 +1,11 @@
 [package]
-name = "ytamp"
+name = "winamp"
 version = "0.1.0"
 description = "A Winamp 2 style desktop shell for YouTube Music"
 edition = "2021"
 
 [lib]
-name = "ytamp_lib"
+name = "winamp_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

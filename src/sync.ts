@@ -36,6 +36,8 @@ export interface FullState {
   current: number;
   audioGraph: boolean;
   muted: boolean;
+  /** YouTube Music's Autoplay setting as the adapter enforces it (null until set). */
+  autoplayPref?: boolean | null;
 }
 
 export interface TimeState {

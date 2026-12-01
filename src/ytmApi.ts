@@ -1,25 +1,12 @@
+import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { sendCommand } from "./ytmMedia";
 
 /**
- * Data requests answered by the adapter inside the (hidden) YouTube Music
- * window, which calls YouTube Music's own API with the signed-in session.
+ * Data requests answered by the adapter inside the YouTube Music window,
+ * which calls YouTube Music's own API with the signed-in session.
  * See `requests` in src-tauri/src/ytm-bridge.js.
  */
-
-export interface Collection {
-  title: string;
-  /** Second line as YouTube Music shows it, e.g. "Playlist • 52 songs". */
-  info: string;
-  playlistId: string;
-  browseId: string | null;
-}
-
-export interface Library {
-  signedIn: boolean;
-  playlists: Collection[];
-  albums: Collection[];
-}
 
 type Pending = { resolve: (v: any) => void; reject: (e: Error) => void; timer: number };
 const pending = new Map<string, Pending>();
@@ -50,42 +37,30 @@ export async function ytmRequest<T>(kind: string, args?: unknown, timeoutMs = 20
   });
 }
 
-export const getLibrary = () => ytmRequest<Library>("library");
-
-export function playPlaylist(playlistId: string) {
-  sendCommand("playPlaylist", { playlistId });
+/**
+ * Bring up the Media Library on YouTube Music's own Library ▸ Playlists page
+ * ("playlists", Winamp's Load Playlist) or with its search box focused
+ * ("search", Winamp's Jump to file). Playback carries on while it navigates.
+ */
+export async function openInLibrary(place: "playlists" | "search") {
+  await invoke("toggle_library", { show: true }).catch(() => {});
+  sendCommand("go", place);
 }
 
-export type SearchFilter = "all" | "songs" | "albums" | "artists" | "playlists" | "videos";
+/** Show a short notice at the top of the Media Library window. */
+const notice = (text: string, ms = 4000) => sendCommand("banner", { text, ms });
 
-export interface SearchResult {
-  title: string;
-  /** Song, Video, Album, Single, EP, Artist, Playlist or Episode. */
-  type: string | null;
-  artist: string;
-  detail: string;
-  length: string;
-  videoId: string | null;
-  playlistId: string | null;
-  browseId: string | null;
-}
-
-export const search = (query: string, filter: SearchFilter) =>
-  ytmRequest<SearchResult[]>("search", { query, filter: filter === "all" ? null : filter });
-
-/** Play a search result the way YouTube Music would. */
-export async function playResult(r: SearchResult) {
-  if (r.type === "Artist" && r.browseId && !r.playlistId) {
-    const mix = await ytmRequest<{ playlistId: string; params: string | null }>("artistMix", { browseId: r.browseId });
-    sendCommand("playPlaylist", mix);
-  } else if (r.playlistId && r.type !== "Song" && r.type !== "Video" && r.type !== "Episode") {
-    sendCommand("playPlaylist", { playlistId: r.playlistId });
-  } else if (r.videoId) {
-    sendCommand("playPlaylist", { videoId: r.videoId });
-  } else if (r.playlistId) {
-    sendCommand("playPlaylist", { playlistId: r.playlistId });
+/**
+ * Bookmarks ▸ Bookmark Current Playlist: the playlist or album open in the
+ * library, otherwise the one playing.
+ */
+export async function bookmarkCurrent() {
+  try {
+    const c = await ytmRequest<{ title: string; playlistId: string }>("currentCollection");
+    const added = await invoke<boolean>("add_bookmark", { title: c.title, playlistId: c.playlistId });
+    notice(added ? `Added “${c.title}” to Bookmarks.` : `“${c.title}” is already in Bookmarks.`);
+  } catch (e) {
+    await invoke("toggle_library", { show: true }).catch(() => {});
+    notice((e as Error).message, 6000);
   }
 }
-
-/** Add a song to the end of the queue. Resolves to whether it worked. */
-export const enqueue = (videoId: string) => ytmRequest<boolean>("enqueue", { videoId });

@@ -4146,6 +4146,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "winamp"
+version = "0.1.0"
+dependencies = [
+ "objc2",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+]
+
+[[package]]
 name = "winapi"
 version = "0.3.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4511,18 +4523,6 @@ dependencies = [
  "quote",
  "syn 3.0.10",
  "synstructure",
-]
-
-[[package]]
-name = "ytamp"
-version = "0.1.0"
-dependencies = [
- "objc2",
- "rusqlite",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
 ]
 
 [[package]]

@@ -1,6 +1,6 @@
 //! Real equalizer and visualizer for YouTube Music's audio.
 //!
-//! On macOS the audio of YTAmp's WebKit helper is captured with a Core Audio
+//! On macOS the audio of Winamp's WebKit helper is captured with a Core Audio
 //! process tap, run through the Winamp equalizer and played to the default
 //! output device (see `coreaudio.rs`). This module keeps that engine alive:
 //! it starts it once the helper exists, rebuilds it when the helper or the
@@ -102,12 +102,12 @@ impl Audio {
             let me = self.clone();
             let notify = app.clone();
             std::thread::Builder::new()
-                .name("ytamp-audio-manager".into())
+                .name("winamp-audio-manager".into())
                 .spawn(move || me.manage(notify))
                 .ok();
             let me = self.clone();
             std::thread::Builder::new()
-                .name("ytamp-visualizer".into())
+                .name("winamp-visualizer".into())
                 .spawn(move || me.stream_visualizer(app))
                 .ok();
         }
@@ -122,7 +122,7 @@ impl Audio {
     fn set_status(&self, app: &AppHandle, status: Status) {
         let mut current = self.status.lock().unwrap();
         if *current != status {
-            eprintln!("[ytamp audio] {status:?}");
+            eprintln!("[winamp audio] {status:?}");
             *current = status.clone();
             let label = match &status {
                 Status::Active => "active".to_string(),
@@ -199,7 +199,7 @@ impl Audio {
             if stale || stalled {
                 engine.take();
                 if stalled {
-                    eprintln!("[ytamp audio] callbacks stopped; rebuilding");
+                    eprintln!("[winamp audio] callbacks stopped; rebuilding");
                 }
                 match Engine::start(
                     targets.clone(),
@@ -210,7 +210,7 @@ impl Audio {
                 ) {
                     Ok(e) => {
                         eprintln!(
-                            "[ytamp audio] tapping {} helper process(es) at {} Hz",
+                            "[winamp audio] tapping {} helper process(es) at {} Hz",
                             e.targets.len(),
                             e.sample_rate
                         );
@@ -224,7 +224,7 @@ impl Audio {
                         self.set_status(&app, Status::Active);
                     }
                     Err(err) => {
-                        eprintln!("[ytamp audio] could not start: {err}");
+                        eprintln!("[winamp audio] could not start: {err}");
                         failures += 1;
                         retry_at = now + 10_000;
                         if failures >= 3 {
@@ -258,13 +258,13 @@ impl Audio {
                     failures += 1;
                     retry_at = now + 15_000;
                     expect_sound_since = None;
-                    eprintln!("[ytamp audio] tap is silent while playing; restoring normal output");
+                    eprintln!("[winamp audio] tap is silent while playing; restoring normal output");
                     drop(engine);
                     if failures >= 3 {
                         self.set_status(
                             &app,
                             Status::Unavailable(
-                                "macOS did not provide YouTube Music's audio. Allow YTAmp under \
+                                "macOS did not provide YouTube Music's audio. Allow Winamp under \
                                  System Settings → Privacy & Security → Screen & System Audio \
                                  Recording, then turn the equalizer back on in the Window menu."
                                     .into(),

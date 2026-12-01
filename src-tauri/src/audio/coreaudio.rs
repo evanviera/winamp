@@ -1,6 +1,6 @@
 //! Core Audio process tap (macOS 14.2+).
 //!
-//! YouTube Music's sound is produced by YTAmp's WebKit GPU helper process. We
+//! YouTube Music's sound is produced by Winamp's WebKit GPU helper process. We
 //! create a process tap on that helper with `CATapMutedWhenTapped`, so while we
 //! read the tap its normal output is muted. A private aggregate device combines
 //! the tap (input) with the current default output device (output); its IO
@@ -372,7 +372,7 @@ impl Engine {
         let description: Option<Retained<AnyObject>> =
             msg_send![alloc, initStereoMixdownOfProcesses: &*processes];
         let description = description.ok_or("could not create tap description")?;
-        let _: () = msg_send![&*description, setName: &*ns_string("YTAmp Equalizer")];
+        let _: () = msg_send![&*description, setName: &*ns_string("Winamp Equalizer")];
         let _: () = msg_send![&*description, setPrivate: Bool::YES];
         let _: () = msg_send![&*description, setMuteBehavior: 2isize]; // CATapMutedWhenTapped
         let uuid: Retained<AnyObject> = msg_send![&*description, UUID];
@@ -409,7 +409,7 @@ impl Engine {
         let tap_entry = ns_dict(&[("uid", &*tap_uid), ("drift", &*ns_bool(true))]);
         let aggregate_uid = format!("dev.ytamp.eq.{}.{}", std::process::id(), now_ms());
         let description = ns_dict(&[
-            ("name", &*ns_string("YTAmp Equalizer")),
+            ("name", &*ns_string("Winamp Equalizer")),
             ("uid", &*ns_string(&aggregate_uid)),
             ("master", &*output_uid),
             ("clock", &*output_uid),
@@ -468,7 +468,7 @@ impl Engine {
             usage.as_ptr() as *const c_void,
         );
         if status != 0 {
-            eprintln!("[ytamp audio] could not restrict input streams ({status})");
+            eprintln!("[winamp audio] could not restrict input streams ({status})");
         }
 
         let status = AudioDeviceStart(aggregate, proc_id);

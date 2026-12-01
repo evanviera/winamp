@@ -1,10 +1,11 @@
-//! YTAmp: a Winamp 2 shell (rendered by Webamp) driving YouTube Music.
+//! Winamp: a Winamp 2 shell (rendered by Webamp) driving YouTube Music.
 //!
 //! Two webviews:
-//! * `main`    – a transparent, borderless overlay the size of the screen's work
+//! * `main`    – a transparent, borderless overlay the size of one display's work
 //!               area. Webamp draws the classic windows inside it, so they can be
 //!               dragged, docked and snapped exactly like the original. Areas with
-//!               no Winamp window are click-through (see `hit_test_loop`).
+//!               no Winamp window are click-through (see `hit_test_loop`). Dragging
+//!               a Winamp window onto another display moves the overlay there.
 //! * `library` – music.youtube.com in a normal window (the "Media Library").
 //!               An injected adapter (`ytm-bridge.js`) reports playback state and
 //!               runs the transport / EQ commands the Winamp UI sends.
@@ -26,7 +27,7 @@ use std::{
 };
 use tauri::{
     menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu},
-    AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
+    AppHandle, Emitter, Manager, Monitor, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 
 const YTM_URL: &str = "https://music.youtube.com/";
@@ -40,6 +41,10 @@ struct Shared {
     regions: Mutex<Vec<[f64; 4]>>,
     /// True while a mouse button is held inside a Winamp window (dragging).
     captured: AtomicBool,
+    /// True while a Winamp window is being dragged by its title bar.
+    window_drag: AtomicBool,
+    /// The adapter's page session, to notice when YouTube Music (re)loads.
+    bridge_session: Mutex<String>,
     on_top: AtomicBool,
     /// A Firefox sign-in watcher is running.
     watching_firefox: AtomicBool,
@@ -60,6 +65,23 @@ struct Settings {
     geiss_only: bool,
     /// Playlists and albums in the Bookmarks menu.
     bookmarks: Vec<Bookmark>,
+    /// YouTube Music's Autoplay: keep playing similar songs after the queue ends.
+    autoplay: bool,
+    /// The display the Winamp windows were last on.
+    overlay_monitor: Option<MonitorKey>,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
+struct MonitorKey {
+    name: Option<String>,
+    x: i32,
+    y: i32,
+}
+
+impl MonitorKey {
+    fn of(m: &Monitor) -> Self {
+        Self { name: m.name().cloned(), x: m.position().x, y: m.position().y }
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
@@ -71,7 +93,15 @@ struct Bookmark {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { firefox_sign_in: true, synced_from_firefox: false, core_audio: true, geiss_only: false, bookmarks: Vec::new() }
+        Self {
+            firefox_sign_in: true,
+            synced_from_firefox: false,
+            core_audio: true,
+            geiss_only: false,
+            bookmarks: Vec::new(),
+            autoplay: true,
+            overlay_monitor: None,
+        }
     }
 }
 
@@ -111,6 +141,7 @@ fn use_firefox(app: &AppHandle) -> bool {
 
 #[tauri::command]
 fn ytm_state(app: AppHandle, state: Value) {
+    sync_autoplay(&app, &state);
     if let Some(audio) = app.try_state::<Arc<audio::Audio>>() {
         audio.note_ytm_state(&state);
     }
@@ -126,6 +157,33 @@ fn ytm_vis(app: AppHandle, data: String) {
 #[tauri::command]
 fn ytm_result(app: AppHandle, id: String, ok: bool, data: Value) {
     let _ = app.emit_to("main", "ytm-result", serde_json::json!({ "id": id, "ok": ok, "data": data }));
+}
+
+/// Keeps YouTube Music's Autoplay switch and the Playback menu in agreement:
+/// a freshly loaded page gets the saved setting, and flipping the switch
+/// inside YouTube Music updates the setting (the adapter reports it as
+/// `autoplayPref`).
+fn sync_autoplay(app: &AppHandle, state: &Value) {
+    let shared = app.state::<Shared>();
+    if let Some(session) = state.get("session").and_then(Value::as_str) {
+        let mut last = shared.bridge_session.lock().unwrap();
+        if *last != session {
+            *last = session.to_string();
+            drop(last);
+            let on = shared.settings.lock().unwrap().autoplay;
+            let _ = ytm_command(app.clone(), "autoplay".into(), Some(Value::Bool(on)));
+            return;
+        }
+    }
+    let Some(pref) = state.get("autoplayPref").and_then(Value::as_bool) else {
+        return;
+    };
+    if pref != shared.settings.lock().unwrap().autoplay {
+        update_settings(app, |s| s.autoplay = pref);
+        if let Ok(menu) = build_menu(app) {
+            let _ = app.set_menu(menu);
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -159,9 +217,12 @@ fn set_hit_regions(state: tauri::State<'_, Shared>, rects: Vec<[f64; 4]>) {
     *state.regions.lock().unwrap() = rects;
 }
 
+/// `window_drag`: the button went down on a Winamp title bar, so the windows
+/// may be dragged onto another display.
 #[tauri::command]
-fn set_pointer_captured(state: tauri::State<'_, Shared>, captured: bool) {
+fn set_pointer_captured(state: tauri::State<'_, Shared>, captured: bool, window_drag: Option<bool>) {
     state.captured.store(captured, Ordering::Relaxed);
+    state.window_drag.store(captured && window_drag.unwrap_or(false), Ordering::Relaxed);
 }
 
 #[tauri::command]
@@ -227,6 +288,13 @@ fn add_bookmark(app: AppHandle, title: String, playlist_id: String) -> bool {
         }
     }
     added
+}
+
+/// Show the library on one of YouTube Music's own pages ("playlists") or
+/// with its search box focused ("search").
+fn open_in_library(app: &AppHandle, place: &str) {
+    toggle_library_window(app, Some(true));
+    let _ = ytm_command(app.clone(), "go".into(), Some(Value::String(place.into())));
 }
 
 fn play_playlist(app: &AppHandle, playlist_id: &str) {
@@ -320,7 +388,7 @@ fn import_firefox_session(app: &AppHandle) -> Result<bool, String> {
         }
     }
     if failed > 0 {
-        eprintln!("[ytamp] {failed} of {} Firefox cookies could not be set", cookies.len());
+        eprintln!("[winamp] {failed} of {} Firefox cookies could not be set", cookies.len());
     }
     update_settings(app, |s| s.synced_from_firefox = true);
     Ok(true)
@@ -347,7 +415,7 @@ fn sign_in_with_firefox(app: AppHandle, url: String) {
         }
         library_banner(
             &app,
-            Some("Sign in to YouTube in Firefox. YTAmp picks up the sign-in automatically."),
+            Some("Sign in to YouTube in Firefox. Winamp picks up the sign-in automatically."),
         );
         // Wait up to ten minutes for Firefox to hold a YouTube session.
         let mut outcome = Err("Timed out waiting for the Firefox sign-in.".to_string());
@@ -441,7 +509,7 @@ fn toggle_library_window(app: &AppHandle, show: Option<bool>) {
 
 fn build_overlay(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let mut builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-        .title("YTAmp")
+        .title("Winamp")
         .transparent(true)
         .decorations(false)
         .shadow(false)
@@ -451,8 +519,8 @@ fn build_overlay(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .disable_drag_drop_handler()
         .visible(false);
 
-    // Cover the primary monitor's work area (excludes the menu bar and dock).
-    if let Some(monitor) = app.primary_monitor()? {
+    // Cover the work area (no menu bar or dock) of the display Winamp was last on.
+    if let Some(monitor) = startup_monitor(app) {
         let scale = monitor.scale_factor();
         let area = monitor.work_area();
         let pos = area.position.to_logical::<f64>(scale);
@@ -474,9 +542,92 @@ fn build_overlay(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     Ok(window)
 }
 
+/// The display Winamp was on when it last quit, if it is still connected;
+/// otherwise the primary display.
+fn startup_monitor(app: &AppHandle) -> Option<Monitor> {
+    let saved = app.state::<Shared>().settings.lock().unwrap().overlay_monitor.clone();
+    if let (Some(saved), Ok(monitors)) = (saved, app.available_monitors()) {
+        let at = |m: &&Monitor| m.position().x == saved.x && m.position().y == saved.y;
+        let named = |m: &&Monitor| saved.name.is_some() && m.name() == saved.name.as_ref();
+        let found = monitors
+            .iter()
+            .find(|m| at(m) && named(m))
+            .or_else(|| monitors.iter().find(at))
+            .or_else(|| monitors.iter().find(named));
+        if let Some(m) = found {
+            return Some(m.clone());
+        }
+    }
+    app.primary_monitor().ok().flatten()
+}
+
+/// Cover `monitor`'s work area with the overlay. Webamp keeps its windows'
+/// positions relative to the overlay, so windows that are not being dragged
+/// come along to the same spot on the new display.
+fn place_overlay(window: &WebviewWindow, monitor: &Monitor) {
+    let area = monitor.work_area();
+    // On macOS every coordinate is in points, converted with each display's
+    // own scale factor; logical values stay exact across mixed displays.
+    #[cfg(target_os = "macos")]
+    {
+        let scale = monitor.scale_factor();
+        // Size first: AppKit keeps the bottom-left corner when resizing.
+        let _ = window.set_size(area.size.to_logical::<f64>(scale));
+        let _ = window.set_position(area.position.to_logical::<f64>(scale));
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = window.set_size(area.size);
+        let _ = window.set_position(area.position);
+    }
+}
+
+/// The global cursor position in the units `monitor_from_point` takes
+/// (points on macOS, physical pixels elsewhere).
+fn cursor_point(app: &AppHandle, primary_scale: f64) -> Option<(f64, f64)> {
+    let cursor = app.cursor_position().ok()?;
+    if cfg!(target_os = "macos") {
+        // tao reports the cursor scaled by the primary display's factor.
+        Some((cursor.x / primary_scale, cursor.y / primary_scale))
+    } else {
+        Some((cursor.x, cursor.y))
+    }
+}
+
+/// The cursor relative to the overlay, in CSS pixels.
+fn cursor_in_overlay(app: &AppHandle, main: &WebviewWindow, primary_scale: f64) -> Option<(f64, f64)> {
+    let (x, y) = cursor_point(app, primary_scale)?;
+    let origin = main.inner_position().ok()?;
+    let scale = main.scale_factor().ok()?;
+    if cfg!(target_os = "macos") {
+        Some((x - origin.x as f64 / scale, y - origin.y as f64 / scale))
+    } else {
+        Some(((x - origin.x as f64) / scale, (y - origin.y as f64) / scale))
+    }
+}
+
+/// While a Winamp window is dragged across to another display, move the
+/// overlay to that display. The drag carries on seamlessly: Webamp works out
+/// window positions from mouse movement, and the mouse's overlay coordinates
+/// shift by exactly the overlay's own move.
+fn follow_drag_to_monitor(app: &AppHandle, main: &WebviewWindow, primary_scale: f64) {
+    let Some((x, y)) = cursor_point(app, primary_scale) else {
+        return;
+    };
+    let (Ok(Some(target)), Ok(Some(current))) = (app.monitor_from_point(x, y), main.current_monitor()) else {
+        return;
+    };
+    if target.position() == current.position() && target.size() == current.size() {
+        return;
+    }
+    place_overlay(main, &target);
+    let key = MonitorKey::of(&target);
+    update_settings(app, |s| s.overlay_monitor = Some(key));
+}
+
 fn build_library(app: &AppHandle) -> tauri::Result<WebviewWindow> {
-    // `YTAMP_START_URL` (debug builds only) opens a specific YouTube Music page.
-    let start = std::env::var("YTAMP_START_URL")
+    // `WINAMP_START_URL` (debug builds only) opens a specific YouTube Music page.
+    let start = std::env::var("WINAMP_START_URL")
         .ok()
         .filter(|u| cfg!(debug_assertions) && u.starts_with("https://music.youtube.com/"))
         .unwrap_or_else(|| YTM_URL.to_string());
@@ -516,8 +667,8 @@ fn build_library(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     });
 
     // First launch puts Winamp at the top left (see main.ts); the library sits
-    // to its right.
-    builder = match app.primary_monitor()? {
+    // to its right, on the same display.
+    builder = match startup_monitor(app) {
         Some(monitor) => {
             let scale = monitor.scale_factor();
             let area = monitor.work_area();
@@ -547,7 +698,7 @@ fn build_library(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         let library = window.clone();
         thread::spawn(move || {
             if let Err(e) = import_firefox_session(&app) {
-                eprintln!("[ytamp] Firefox session refresh failed: {e}");
+                eprintln!("[winamp] Firefox session refresh failed: {e}");
             }
             if let Ok(url) = start.parse() {
                 let _ = library.navigate(url);
@@ -576,28 +727,36 @@ fn reveal_url(url: &str) {
     let _ = std::process::Command::new("xdg-open").arg(url).spawn();
 }
 
-/// The overlay is as big as the screen, but only the Winamp windows should be
+/// The overlay is as big as the display, but only the Winamp windows should be
 /// clickable. Poll the cursor and toggle "ignore cursor events" so clicks on
 /// empty areas fall through to whatever is underneath.
 fn hit_test_loop(app: AppHandle) {
     thread::spawn(move || {
         let mut ignoring: Option<bool> = None;
+        let mut primary_scale = 1.0;
+        let mut tick: u32 = 0;
         loop {
             thread::sleep(Duration::from_millis(16));
             let Some(main) = app.get_webview_window("main") else {
                 continue;
             };
+            // Displays can come and go; refresh the primary scale now and then.
+            if tick % 120 == 0 {
+                if let Ok(Some(primary)) = app.primary_monitor() {
+                    primary_scale = primary.scale_factor();
+                }
+            }
+            tick = tick.wrapping_add(1);
             let state = app.state::<Shared>();
+            if state.window_drag.load(Ordering::Relaxed) && tick % 3 == 0 {
+                follow_drag_to_monitor(&app, &main, primary_scale);
+            }
             let inside = if state.captured.load(Ordering::Relaxed) {
                 true
             } else {
-                let (Ok(cursor), Ok(origin), Ok(scale)) =
-                    (app.cursor_position(), main.inner_position(), main.scale_factor())
-                else {
+                let Some((x, y)) = cursor_in_overlay(&app, &main, primary_scale) else {
                     continue;
                 };
-                let x = (cursor.x - origin.x as f64) / scale;
-                let y = (cursor.y - origin.y as f64) / scale;
                 state
                     .regions
                     .lock()
@@ -622,10 +781,10 @@ fn hit_test_loop(app: AppHandle) {
 fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let app_menu = Submenu::with_items(
         app,
-        "YTAmp",
+        "Winamp",
         true,
         &[
-            &PredefinedMenuItem::about(app, Some("About YTAmp"), None)?,
+            &PredefinedMenuItem::about(app, Some("About Winamp"), None)?,
             &PredefinedMenuItem::separator(app)?,
             &PredefinedMenuItem::services(app, None)?,
             &PredefinedMenuItem::separator(app)?,
@@ -658,6 +817,15 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         &[
             &MenuItem::with_id(app, "playlist:load", "Load Playlist…", true, Some("CmdOrCtrl+O"))?,
             &MenuItem::with_id(app, "playlist:jump", "Jump to File…", true, Some("CmdOrCtrl+J"))?,
+            &PredefinedMenuItem::separator(app)?,
+            &CheckMenuItem::with_id(
+                app,
+                "pb:autoplay",
+                "Autoplay Similar Songs After Playlist",
+                true,
+                app.state::<Shared>().settings.lock().unwrap().autoplay,
+                Some("CmdOrCtrl+Shift+A"),
+            )?,
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, "pb:previous", "Previous", true, None::<&str>)?,
             &MenuItem::with_id(app, "pb:play", "Play", true, None::<&str>)?,
@@ -742,6 +910,7 @@ fn build_bookmarks_menu(app: &AppHandle) -> tauri::Result<Submenu<tauri::Wry>> {
         menu.append(&MenuItem::with_id(app, format!("bm:play:{i}"), &b.title, true, None::<&str>)?)?;
     }
     menu.append(&PredefinedMenuItem::separator(app)?)?;
+    menu.append(&MenuItem::with_id(app, "bm:add", "Bookmark Current Playlist", true, Some("CmdOrCtrl+B"))?)?;
     menu.append(&MenuItem::with_id(app, "playlist:load", "Load Playlist…", true, None::<&str>)?)?;
     let remove = Submenu::new(app, "Remove Bookmark", !bookmarks.is_empty())?;
     for (i, b) in bookmarks.iter().enumerate() {
@@ -813,6 +982,16 @@ fn handle_menu(app: &AppHandle, id: &str) {
     }
     match id {
         "win:library" => toggle_library_window(app, None),
+        "playlist:load" => open_in_library(app, "playlists"),
+        "playlist:jump" => open_in_library(app, "search"),
+        "pb:autoplay" => {
+            update_settings(app, |s| s.autoplay = !s.autoplay);
+            let on = app.state::<Shared>().settings.lock().unwrap().autoplay;
+            let _ = ytm_command(app.clone(), "autoplay".into(), Some(Value::Bool(on)));
+            if let Ok(menu) = build_menu(app) {
+                let _ = app.set_menu(menu);
+            }
+        }
         "win:ontop" => {
             let state = app.state::<Shared>();
             let on = !state.on_top.load(Ordering::Relaxed);
@@ -906,7 +1085,7 @@ pub fn run() {
             Ok(())
         })
         .build(tauri::generate_context!())
-        .expect("error while building YTAmp")
+        .expect("error while building Winamp")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
                 if let Some(audio) = app.try_state::<Arc<audio::Audio>>() {

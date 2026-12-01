@@ -3,6 +3,6 @@
 <plist version="1.0">
 <dict>
   <key>NSAudioCaptureUsageDescription</key>
-  <string>YTAmp runs YouTube Music's sound through the Winamp equalizer and visualizer. It only reads audio from its own YouTube Music window.</string>
+  <string>Winamp runs YouTube Music's sound through the Winamp equalizer and visualizer. It only reads audio from its own YouTube Music window.</string>
 </dict>
 </plist>
